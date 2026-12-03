@@ -356,7 +356,8 @@ test.describe("Cinepull M4 v3d UI & E2E", () => {
         const title = await page.title();
         expect(title.length).toBeGreaterThan(10);
         const canonical = await page.locator('link[rel="canonical"]').getAttribute("href");
-        expect(canonical).toBe(route);
+        expect(canonical).toBeTruthy();
+        expect(new URL(canonical!, server.baseUrl).pathname).toBe(route);
         const jsonLdRaw = await page.locator('script[type="application/ld+json"]').textContent();
         expect(jsonLdRaw).toBeTruthy();
         const parsedJsonLd = JSON.parse(jsonLdRaw!) as Record<string, unknown>;

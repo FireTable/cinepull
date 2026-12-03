@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { getServerConfig } from "@/lib/env";
 import { resolveRequestOrigin } from "@/lib/mcp/origin";
+import { SITE_LICENSE_URL, SITE_REPO_URL } from "@/lib/seo/pages";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,10 +15,13 @@ export async function GET(req: Request): Promise<Response> {
 
 > Self-hostable and public-capable web video downloader, 0-credit Markdown/SRT transcript extractor, and Streamable HTTP MCP server.
 
-## Connection & Mode
+## Overview & Open Source
 - Base URL: ${origin}
+- Source Repository: ${SITE_REPO_URL}
+- License: MIT (${SITE_LICENSE_URL})
 - Deployment Mode: ${cfg.publicMode ? "PUBLIC_MODE=true (Bearer cp_live_... API key required on /api/mcp)" : "PUBLIC_MODE=false (self-hosted, zero-auth local access)"}
 - Delivery Mode: ${cfg.deliveryMode}
+- Temporary Storage Retention: ${Math.round(cfg.jobTtlSeconds / 60)} minutes by default with HMAC-signed HTTP Range download links (SSRF-guarded outbound fetches)
 
 ## Streamable HTTP MCP Endpoint
 - URL: ${origin}/api/mcp
@@ -39,6 +43,12 @@ export async function GET(req: Request): Promise<Response> {
 - \`POST ${origin}/api/jobs\`: Queue or reuse a deduplicated video/audio job (returns \`jobId\`, \`eventsUrl\`, \`jobToken\`, or cached \`downloadUrl\`).
 - \`GET ${origin}/api/jobs/{id}\` & \`GET ${origin}/api/jobs/{id}/events\`: Poll job metadata or stream real-time SSE progress events.
 - \`GET ${origin}/api/jobs/{id}/download\` & \`DELETE ${origin}/api/jobs/{id}\`: Fetch artifact via HMAC-signed link (HTTP Range supported, max 3 downloads) or delete job.
+
+## Canonical Platform Guides
+- [YouTube 4K & Transcript Downloader](${origin}/youtube-downloader): Adaptive 4K/1080p MP4, M4A/MP3 audio, and 0-credit Markdown/SRT subtitles.
+- [Douyin & TikTok Share-Text Downloader](${origin}/douyin-downloader): Local oral-copy URL distillation for \`v.douyin.com\`, \`iesdouyin.com\`, and \`tiktok.com\`.
+- [Bilibili 4K & Subtitle Downloader](${origin}/bilibili-downloader): DASH video+audio merging and bilingual caption extraction for \`bilibili.com\` and \`b23.tv\`.
+- [MCP Server & Agent Skill Guide](${origin}/agent-skill): Streamable HTTP MCP onboarding and discovery endpoints.
 
 ## Supported Platforms
 - YouTube (\`youtube.com\`, \`youtu.be\`)
@@ -64,6 +74,7 @@ export async function GET(req: Request): Promise<Response> {
 ## Discovery & Documentation
 - MCP Discovery Card: ${origin}/.well-known/mcp.json
 - OpenAPI 3.1.0 Spec: ${origin}/openapi.json
+- Sitemap: ${origin}/sitemap.xml
 - Health Check: ${origin}/api/health
 - Agent Skill: skills/cinepull/SKILL.md (see also ${origin}/agent-skill)
 `;

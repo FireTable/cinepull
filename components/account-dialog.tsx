@@ -129,7 +129,7 @@ export function AccountDialog({
   const [createdKeySecret, setCreatedKeySecret] = useState<string | null>(null);
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [origin, setOrigin] = useState("https://cinepull.firetable.tech");
+  const [origin, setOrigin] = useState("https://dl.firetable.tech");
 
   useEffect(() => {
     if (typeof window !== "undefined") {

@@ -16,6 +16,10 @@ const KNOWN_EXACT_ROUTES = new Set([
   "/llms.txt",
   "/openapi.json",
   "/.well-known/mcp.json",
+  "/robots.txt",
+  "/sitemap.xml",
+  "/opengraph-image",
+  "/twitter-image",
 ]);
 
 const STATIC_404_HTML =

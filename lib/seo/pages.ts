@@ -20,16 +20,24 @@ export interface SeoPageConfig {
   agentLinks?: Array<{ label: string; href: string }>;
 }
 
-const DEFAULT_BASE_URL = "https://cinepull.firetable.tech";
+export const DEFAULT_BASE_URL = "https://dl.firetable.tech";
+export const SITE_REPO_URL = "https://github.com/FireTable/cinepull";
+export const SITE_LICENSE_URL = "https://opensource.org/license/mit";
 
-function resolveBaseUrl(): string {
-  const raw = process.env.BETTER_AUTH_URL?.trim();
-  if (!raw) return DEFAULT_BASE_URL;
-  try {
-    return new URL(raw).origin;
-  } catch {
-    return DEFAULT_BASE_URL;
+export function resolveBaseUrl(): string {
+  for (const candidate of [process.env.SITE_URL, process.env.BETTER_AUTH_URL]) {
+    const raw = candidate?.trim();
+    if (!raw) continue;
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return parsed.origin;
+      }
+    } catch {
+      // Ignore malformed origin values and try next fallback
+    }
   }
+  return DEFAULT_BASE_URL;
 }
 
 export function buildSeoMetadata(config: SeoPageConfig): Metadata {
@@ -45,25 +53,126 @@ export function buildSeoMetadata(config: SeoPageConfig): Metadata {
       url: config.path,
       type: "website",
       siteName: "Cinepull",
+      locale: "en_US",
+      alternateLocale: ["zh_CN"],
+      images: [
+        {
+          url: "/opengraph-image",
+          width: 1200,
+          height: 630,
+          alt: config.title,
+        },
+      ],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: config.title,
+      description: config.description,
+      images: ["/twitter-image"],
     },
   };
 }
 
 export function buildSeoJsonLd(config: SeoPageConfig): string {
   const baseUrl = resolveBaseUrl();
+  const featureList = config.sections.flatMap((section) => section.items ?? []);
   const payload = {
     "@context": "https://schema.org",
     "@type": config.schemaType,
     name: config.title,
     description: config.description,
     url: `${baseUrl}${config.path}`,
+    image: `${baseUrl}/opengraph-image`,
     applicationCategory: "MultimediaApplication",
     operatingSystem: "Web, Linux, macOS, Windows",
+    isAccessibleForFree: true,
+    license: SITE_LICENSE_URL,
+    codeRepository: SITE_REPO_URL,
+    ...(featureList.length > 0 ? { featureList } : {}),
     offers: {
       "@type": "Offer",
       price: "0",
       priceCurrency: "USD",
     },
+  };
+  return JSON.stringify(payload).replace(/</g, "\\u003c");
+}
+
+export function buildHomeJsonLd(): string {
+  const baseUrl = resolveBaseUrl();
+  const payload = {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebApplication",
+        "@id": `${baseUrl}/#app`,
+        name: "Cinepull",
+        alternateName: "Cinepull Studio",
+        description:
+          "Open-source, self-hostable web video downloader, 0-credit Markdown/SRT transcript extractor, and Streamable HTTP MCP service.",
+        url: baseUrl,
+        image: `${baseUrl}/opengraph-image`,
+        applicationCategory: "MultimediaApplication",
+        operatingSystem: "Web, Linux, macOS, Windows",
+        isAccessibleForFree: true,
+        license: SITE_LICENSE_URL,
+        codeRepository: SITE_REPO_URL,
+        softwareHelp: {
+          "@type": "WebPage",
+          url: `${baseUrl}/agent-skill`,
+        },
+        featureList: [
+          "4K UHD, 1080p, and 720p MP4 downloads plus M4A/MP3 audio extraction",
+          "0-credit WebVTT/SRT subtitle extraction to clean Markdown or SRT",
+          "Local share-text URL distillation for Douyin, TikTok, Bilibili, YouTube, Xiaohongshu, X, and Instagram",
+          "Built-in Streamable HTTP MCP server at /api/mcp with /llms.txt and /openapi.json discovery",
+          "30-minute temporary storage with HMAC-signed HTTP Range download links",
+        ],
+        offers: {
+          "@type": "Offer",
+          price: "0",
+          priceCurrency: "USD",
+        },
+      },
+      {
+        "@type": "FAQPage",
+        "@id": `${baseUrl}/#faq`,
+        mainEntity: [
+          {
+            "@type": "Question",
+            name: "Which video platforms does Cinepull support?",
+            acceptedAnswer: {
+              "@type": "Answer",
+              text: "Cinepull supports YouTube, Bilibili, Douyin, TikTok, Xiaohongshu, X (Twitter), Instagram, and direct MP4/WebM or HLS (.m3u8) streams, including automatic share-text URL distillation.",
+            },
+          },
+          {
+            "@type": "Question",
+            name: "How much do transcripts cost in Cinepull?",
+            acceptedAnswer: {
+              "@type": "Answer",
+              text: "Subtitle and transcript extraction (Markdown or SRT) costs 0 credits across the web studio, REST API (/api/transcript), and MCP tool (cinepull_transcript).",
+            },
+          },
+          {
+            "@type": "Question",
+            name: "How do AI agents connect to Cinepull?",
+            acceptedAnswer: {
+              "@type": "Answer",
+              text: "Cinepull exposes a Streamable HTTP MCP endpoint at /api/mcp with four typed tools (cinepull_probe, cinepull_download, cinepull_transcript, cinepull_job_status), plus discovery at /llms.txt, /.well-known/mcp.json, and /openapi.json.",
+            },
+          },
+          {
+            "@type": "Question",
+            name: "Is Cinepull open-source and how long are files stored?",
+            acceptedAnswer: {
+              "@type": "Answer",
+              text: "Yes. Cinepull is MIT-licensed open-source software (github.com/FireTable/cinepull) that can be self-hosted via Docker Compose. Downloaded files are stored temporarily (30 minutes by default) and removed automatically.",
+            },
+          },
+        ],
+      },
+    ],
   };
   return JSON.stringify(payload).replace(/</g, "\\u003c");
 }
@@ -87,7 +196,7 @@ export const SEO_PAGES = {
         items: [
           "4K MP4, 1080p MP4, and 720p MP4 containers",
           "M4A and MP3 320k audio extraction",
-          "6-hour temporary storage with signed download links",
+          "30-minute temporary storage with signed download links",
         ],
       },
       {

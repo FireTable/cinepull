@@ -1,6 +1,6 @@
 # AGENTS.md — Cinepull Engineering Guide
 
-Operational instructions for AI coding agents working in `/Users/FireTable/OpenClaw/Code/cinepull`.
+Operational instructions for AI coding agents working in this repository.
 
 ## Architecture & Module Map
 
