@@ -1,0 +1,69 @@
+# FireTable ID (Logto) Sign-In
+
+Cinepull can use a self-hosted [Logto](https://logto.io) tenant as a central OIDC identity provider ("FireTable ID"). Better Auth stays the app's local session layer: Logto only authenticates the user, then Better Auth creates its normal 7-day session cookie, so roles, credits, API keys, and missions keep working unchanged.
+
+The integration is **feature-flagged**. When the three `LOGTO_*` variables are not all set, Cinepull behaves exactly as before (direct GitHub/Google OAuth and email/password).
+
+## How It Works
+
+```mermaid
+sequenceDiagram
+    participant U as Browser (opener)
+    participant P as Popup (same origin)
+    participant C as Cinepull
+    participant L as Logto
+    U->>P: window.open(/api/sso/logto?method=github&display=popup&returnTo=/)
+    P->>C: GET /api/sso/logto
+    C-->>P: 302 to Logto /oidc/auth (state cookie, PKCE, direct_sign_in)
+    P->>L: Sign in (GitHub / Google / email)
+    L-->>P: 302 /api/auth/callback/logto?code=...
+    P->>C: Better Auth exchanges code, verifies id_token, links account, sets session
+    C-->>P: 302 /login/complete?display=popup&returnTo=/
+    P->>U: BroadcastChannel("firetable-auth") { ok: true }, window.close()
+    U->>C: GET /api/account/summary (refresh without reload)
+```
+
+- **Provider**: Better Auth `genericOAuth` plugin, provider id `logto`, OIDC discovery at `${LOGTO_ENDPOINT}/oidc/.well-known/openid-configuration`, PKCE, scopes `openid profile email`. ID tokens are verified against the discovery JWKS with a nonce.
+- **Callback URL**: `${BETTER_AUTH_URL}/api/auth/callback/logto`. Better Auth 1.7 routes generic OAuth providers through the core `/callback/:id` endpoint (older Better Auth versions used `/api/auth/oauth2/callback/:id`).
+- **Entry points**: the GitHub and Google buttons (`#githubSignBtn`, `#googleSignBtn`, `#loginGithubBtn`, `#loginGoogleBtn`) send `direct_sign_in=social:github` / `social:google` so Logto skips its own sign-in page. "Continue with FireTable ID" (`#firetableIdSignBtn`, `#loginFiretableIdBtn`) opens the regular Logto page for email sign-in or sign-up.
+- **Popup vs redirect**: desktop opens a centered 460×640 popup. Touch devices, narrow screens, browsers without `BroadcastChannel`, or a blocked popup fall back to a full-page redirect. `/login/complete` then navigates back to `returnTo`.
+- **`returnTo` safety**: only same-origin relative paths are accepted (`lib/auth/logto.ts#sanitizeReturnTo`). Absolute URLs, `//host`, backslashes, control characters, `/api/*`, and `/login/complete` fall back to `/`.
+- **Account linking**: `account.accountLinking.trustedProviders = ["logto"]`. A Logto sign-in whose email matches an existing **verified** local user is linked to that user. The Logto subject (`sub`) is stored as `account.account_id` with `provider_id = 'logto'`, so a later migration can map users one-to-one.
+- **Legacy email form**: the local email/password form stays available below the Logto buttons as a fallback.
+
+## Configuration
+
+| Variable           | Example                       | Notes                                                                                  |
+| :----------------- | :---------------------------- | :------------------------------------------------------------------------------------- |
+| `LOGTO_ENDPOINT`   | `https://auth.firetable.tech` | Tenant origin. A trailing `/` or `/oidc` is stripped. `http:` only for loopback hosts. |
+| `LOGTO_APP_ID`     | —                             | App ID of a Logto **Traditional Web** application.                                     |
+| `LOGTO_APP_SECRET` | —                             | App secret. Server-only. It never reaches `window.__CONFIG__`.                         |
+
+When enabled, `window.__CONFIG__.providers.logto` is `true`. When disabled, the key is absent and `providers` stays `{ github, google }`.
+
+### Logto application setup
+
+1. In the Logto Console create a **Traditional Web** application (e.g. "Cinepull").
+2. Redirect URIs: `https://<your-domain>/api/auth/callback/logto` (plus `http://localhost:3000/api/auth/callback/logto` for local development).
+3. Post sign-out redirect URIs: `https://<your-domain>` (and `http://localhost:3000`).
+4. Copy the App ID and App secret into `LOGTO_APP_ID` / `LOGTO_APP_SECRET`, and set `LOGTO_ENDPOINT`.
+5. Optional: enable the GitHub/Google social connectors in Logto. If a connector is missing, `direct_sign_in` for it fails at Logto, so leave the direct `GITHUB_*` / `GOOGLE_*` providers configured until the connectors work.
+
+### Notes and limitations
+
+- **GitHub Star mission**: it reads the user's own GitHub access token from a locally linked `github` account. Signing in with GitHub through Logto does not create that local account. Users connect GitHub through the mission's "Connect GitHub" button, which still uses the direct `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` provider.
+- **Sign-out** ends the local Better Auth session only. The Logto SSO session stays active, so the next FireTable ID sign-in may complete without a password prompt.
+- **Discovery** runs when the auth instance starts. If Logto is unreachable at that moment, Better Auth tries discovery again on the next `logto` sign-in request.
+
+## Local Testing
+
+```bash
+docker compose -f docker-compose.test.yml up -d --wait
+DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5433/cinepull_test pnpm db:migrate
+PUBLIC_MODE=true BETTER_AUTH_URL=http://localhost:3000 \
+DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5433/cinepull_test \
+LOGTO_ENDPOINT=https://auth.example.com LOGTO_APP_ID=... LOGTO_APP_SECRET=... \
+pnpm dev
+```
+
+Open `http://localhost:3000`, open the account dialog, and choose "Continue with FireTable ID". After the popup closes, the account summary updates in place.

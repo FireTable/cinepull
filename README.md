@@ -85,21 +85,22 @@ pnpm dev
 
 All configuration is via environment variables. [`.env.example`](.env.example) lists **every** variable the app, scripts, and Compose files read, with defaults and comments. The most important ones:
 
-| Variable                                             | Required             | Purpose                                                                  |
-| :--------------------------------------------------- | :------------------- | :----------------------------------------------------------------------- |
-| `DATABASE_URL`                                       | Yes                  | PostgreSQL 16 connection string (migrations run on container start).     |
-| `BETTER_AUTH_SECRET`                                 | Yes                  | Session signing secret (`openssl rand -base64 32`).                      |
-| `DOWNLOAD_HMAC_SECRET`                               | Recommended          | HMAC key for signed download links (falls back to `BETTER_AUTH_SECRET`). |
-| `BETTER_AUTH_URL`                                    | Yes (public)         | Public origin, e.g. `https://dl.example.com`.                            |
-| `PUBLIC_MODE`                                        | No (`false`)         | `true` enables login, credits, Turnstile, and rate limits.               |
-| `DELIVERY_MODE`                                      | No (`local`)         | `r2` uploads finished files to Cloudflare R2 (`R2_*` variables).         |
-| `DATA_TMP_DIR`                                       | No (`/data/tmp`)     | Per-job scratch storage.                                                 |
-| `GITHUB_CLIENT_ID/SECRET`, `GOOGLE_CLIENT_ID/SECRET` | No                   | OAuth sign-in providers (`PUBLIC_MODE=true`).                            |
-| `RESEND_API_KEY`, `RESEND_FROM_EMAIL`                | No                   | Email verification for email/password sign-up.                           |
-| `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`         | No                   | Cloudflare Turnstile bot protection.                                     |
-| `INITIAL_ADMIN_EMAIL`                                | No                   | Account created with this email becomes admin.                           |
-| `EXTRACTOR_PROXY_URL`, `EXTRACTOR_PROXY_<PLATFORM>`  | No                   | Outbound proxy for extractors.                                           |
-| `SSRF_BLOCKED_HOSTS`, `SSRF_BLOCKED_IPS`             | Recommended (public) | Extra SSRF blocklist for your own domains and server IPs.                |
+| Variable                                             | Required             | Purpose                                                                         |
+| :--------------------------------------------------- | :------------------- | :------------------------------------------------------------------------------ |
+| `DATABASE_URL`                                       | Yes                  | PostgreSQL 16 connection string (migrations run on container start).            |
+| `BETTER_AUTH_SECRET`                                 | Yes                  | Session signing secret (`openssl rand -base64 32`).                             |
+| `DOWNLOAD_HMAC_SECRET`                               | Recommended          | HMAC key for signed download links (falls back to `BETTER_AUTH_SECRET`).        |
+| `BETTER_AUTH_URL`                                    | Yes (public)         | Public origin, e.g. `https://dl.example.com`.                                   |
+| `PUBLIC_MODE`                                        | No (`false`)         | `true` enables login, credits, Turnstile, and rate limits.                      |
+| `DELIVERY_MODE`                                      | No (`local`)         | `r2` uploads finished files to Cloudflare R2 (`R2_*` variables).                |
+| `DATA_TMP_DIR`                                       | No (`/data/tmp`)     | Per-job scratch storage.                                                        |
+| `GITHUB_CLIENT_ID/SECRET`, `GOOGLE_CLIENT_ID/SECRET` | No                   | OAuth sign-in providers (`PUBLIC_MODE=true`).                                   |
+| `LOGTO_ENDPOINT`, `LOGTO_APP_ID`, `LOGTO_APP_SECRET` | No                   | Optional FireTable ID (Logto OIDC) sign-in, see [docs/LOGTO.md](docs/LOGTO.md). |
+| `RESEND_API_KEY`, `RESEND_FROM_EMAIL`                | No                   | Email verification for email/password sign-up.                                  |
+| `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`         | No                   | Cloudflare Turnstile bot protection.                                            |
+| `INITIAL_ADMIN_EMAIL`                                | No                   | Account created with this email becomes admin.                                  |
+| `EXTRACTOR_PROXY_URL`, `EXTRACTOR_PROXY_<PLATFORM>`  | No                   | Outbound proxy for extractors.                                                  |
+| `SSRF_BLOCKED_HOSTS`, `SSRF_BLOCKED_IPS`             | Recommended (public) | Extra SSRF blocklist for your own domains and server IPs.                       |
 
 See [Auth, Credits & Quotas](docs/AUTH.md) for the full auth configuration.
 
