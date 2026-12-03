@@ -1,0 +1,114 @@
+name: cinepull
+
+networks:
+  cinepull_internal:
+    internal: true
+  cinepull_pot_egress:
+    driver: bridge
+  langgraph-app_default:
+    external: true
+
+services:
+  cinepull-postgres:
+    container_name: cinepull-postgres
+    image: postgres:16-alpine
+    restart: unless-stopped
+    networks:
+      - cinepull_internal
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-cinepull}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD required}
+      POSTGRES_DB: ${POSTGRES_DB:-cinepull}
+    volumes:
+      - /opt/cinepull/data/postgres:/var/lib/postgresql/data
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cinepull} -d ${POSTGRES_DB:-cinepull}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  cinepull-pot:
+    container_name: cinepull-pot
+    image: brainicism/bgutil-ytdlp-pot-provider:latest
+    restart: unless-stopped
+    networks:
+      - cinepull_internal
+      - cinepull_pot_egress
+    expose:
+      - "4416"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    pids_limit: 128
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+
+  cinepull-warp:
+    container_name: cinepull-warp
+    image: ghcr.io/mon-ius/docker-warp-socks:latest
+    restart: unless-stopped
+    networks:
+      - cinepull_internal
+      - cinepull_pot_egress
+    expose:
+      - "9091"
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    pids_limit: 128
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "curl -fsSL -m 5 -x socks5h://127.0.0.1:9091 https://www.cloudflare.com/cdn-cgi/trace | grep -qE 'warp=(on|plus)'",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 15s
+
+  cinepull-app:
+    container_name: cinepull-app
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    networks:
+      - cinepull_internal
+      - langgraph-app_default
+    expose:
+      - "3000"
+    user: "10001:10001"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1536m
+    cpus: 2.0
+    pids_limit: 256
+    env_file:
+      - ../.env
+    volumes:
+      - /opt/cinepull/data/tmp:/data/tmp:rw
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=256m
+      - /home/cinepull:rw,noexec,nosuid,size=64m
+      - /app/.next/cache:rw,noexec,nosuid,size=128m
+    depends_on:
+      cinepull-postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'node -e "fetch(''http://127.0.0.1:3000/api/health'').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"',
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 25s

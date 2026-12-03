@@ -1,0 +1,39 @@
+title = "cinepull"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "cinepull-api-key"
+description = "Cinepull live API key"
+regex = '''cp_live_[A-Za-z0-9]{20,}'''
+
+[[rules]]
+id = "resend-api-key"
+description = "Resend API key"
+regex = '''re_[A-Za-z0-9_]{24,}'''
+
+[[rules]]
+id = "github-oauth-token"
+description = "GitHub OAuth access token"
+regex = '''gho_[A-Za-z0-9]{24,}'''
+
+[allowlist]
+description = "Ignore build/dependency directories and deterministic synthetic test fixtures"
+paths = [
+  '''(^|/)node_modules/''',
+  '''(^|/)\.next/''',
+  '''(^|/)\.next-[^/]+/''',
+  '''(^|/)\.data-tmp/''',
+  '''(^|/)coverage/''',
+  '''(^|/)playwright-report/''',
+  '''(^|/)test-results/''',
+  '''(^|/)pnpm-lock\.yaml$''',
+]
+regexes = [
+  '''test_secret_aabbccddeeff00112233445566778899''',
+  '''test_hmac_secret_00112233445566778899aabbccddeeff''',
+  '''cinepull-build-fallback-secret-0000000000000000''',
+  '''cp_live_(?:your_key_here|deadbeef00000000|definitely_invalid_key|forged_000000000000|nonexistent_000000|example_[A-Za-z0-9_]+)''',
+  '''gho_e2e_test_token''',
+]

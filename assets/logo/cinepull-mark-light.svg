@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <radialGradient id="porcelainGlow" cx="50%" cy="30%" r="72%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="65%" stop-color="#f7f6f2" />
+      <stop offset="100%" stop-color="#eceae2" />
+    </radialGradient>
+    <linearGradient id="irisLight" x1="28" y1="164" x2="228" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3b52d9" stop-opacity="0.22" />
+      <stop offset="50%" stop-color="#3b52d9" stop-opacity="0.95" />
+      <stop offset="100%" stop-color="#3b52d9" stop-opacity="0.22" />
+    </linearGradient>
+    <linearGradient id="apricotLight" x1="28" y1="184" x2="228" y2="122" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#c26d48" stop-opacity="0.18" />
+      <stop offset="50%" stop-color="#c26d48" stop-opacity="0.88" />
+      <stop offset="100%" stop-color="#c26d48" stop-opacity="0.18" />
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#porcelainGlow)" stroke="#111114" stroke-opacity="0.12" stroke-width="2" />
+  <!-- Silk ribbons -->
+  <path d="M36 164 C76 92, 180 92, 220 164" stroke="url(#irisLight)" stroke-width="10" stroke-linecap="round" />
+  <path d="M36 180 C82 118, 174 118, 220 180" stroke="url(#apricotLight)" stroke-width="6.5" stroke-linecap="round" />
+  <path d="M44 192 C88 142, 168 142, 212 192" stroke="#3b52d9" stroke-opacity="0.25" stroke-width="3" stroke-linecap="round" />
+  <!-- Editorial pull arrow -->
+  <path d="M128 64 V172" stroke="#111114" stroke-width="13" stroke-linecap="round" />
+  <path d="M88 134 L128 174 L168 134" stroke="#111114" stroke-width="13" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

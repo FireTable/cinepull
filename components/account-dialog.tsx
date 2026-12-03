@@ -1,0 +1,890 @@
+"use client";
+
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+
+import { authClient } from "@/lib/auth/client";
+import type { AccountSummary } from "@/lib/credits/quotas";
+import type { I18nKey } from "@/lib/i18n";
+import { formatRemainingCountdown } from "@/lib/i18n";
+import type { PublicClientConfig } from "@/lib/window-config";
+
+export type AccountPanel = "missions" | "agent" | "logs";
+
+interface MaskedApiKeyView {
+  id: string;
+  name: string | null;
+  start: string | null;
+  prefix: string | null;
+  enabled: boolean;
+  createdAt: string;
+}
+
+interface AccountDialogProps {
+  open: boolean;
+  activePanel: AccountPanel;
+  summary: AccountSummary | null;
+  publicConfig: PublicClientConfig;
+  t: (key: I18nKey) => string;
+  onClose: () => void;
+  onPanelChange: (panel: AccountPanel) => void;
+  onRefreshSummary: () => Promise<AccountSummary | null>;
+}
+
+let supportsDisplayTransitionCache: boolean | undefined;
+
+function canTransitionDisplay(): boolean {
+  if (supportsDisplayTransitionCache !== undefined) return supportsDisplayTransitionCache;
+  if (
+    typeof window === "undefined" ||
+    !window.CSS?.supports?.("transition-behavior", "allow-discrete") ||
+    !document.body
+  ) {
+    return false;
+  }
+  const probe = document.createElement("div");
+  probe.style.cssText = "transition: display 1s allow-discrete !important; display: block;";
+  document.body.appendChild(probe);
+  if (getComputedStyle(probe).display !== "block") {
+    probe.remove();
+    supportsDisplayTransitionCache = false;
+    return false;
+  }
+  probe.style.display = "none";
+  supportsDisplayTransitionCache = getComputedStyle(probe).display === "block";
+  probe.remove();
+  return supportsDisplayTransitionCache;
+}
+
+function supportsTopLayerExit(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    Boolean(window.CSS?.supports?.("overlay", "auto")) &&
+    canTransitionDisplay()
+  );
+}
+
+async function closeTopLayer(el: HTMLDialogElement): Promise<void> {
+  if (!el.open) return;
+  if (!supportsTopLayerExit()) {
+    el.setAttribute("data-closing", "");
+    const animations = el.getAnimations({ subtree: true });
+    if (animations.length > 0) {
+      await Promise.race([
+        Promise.allSettled(animations.map((a) => a.finished)),
+        new Promise((r) => setTimeout(r, 400)),
+      ]);
+    }
+    if (!el.hasAttribute("data-closing")) return;
+    el.removeAttribute("data-closing");
+  }
+  el.close();
+}
+
+function formatLogRetention(
+  cleanupAt: string | null,
+  quality: string,
+  t: (key: I18nKey) => string,
+): string {
+  if (quality === "markdown" || quality === "srt") {
+    return t("log.inline");
+  }
+  if (!cleanupAt) return t("stage.expired");
+  const { expired, label } = formatRemainingCountdown(cleanupAt);
+  return expired ? t("stage.expired") : label;
+}
+
+export function AccountDialog({
+  open,
+  activePanel,
+  summary,
+  publicConfig,
+  t,
+  onClose,
+  onPanelChange,
+  onRefreshSummary,
+}: AccountDialogProps) {
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const keysLoadSeqRef = useRef(0);
+  const missionInFlightRef = useRef(false);
+  const wasAuthenticatedRef = useRef(false);
+  const wasAgentVisibleRef = useRef(false);
+  const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+
+  const [missionBusy, setMissionBusy] = useState<"github" | "x" | null>(null);
+  const [missionError, setMissionError] = useState<string | null>(null);
+
+  const [apiKeys, setApiKeys] = useState<MaskedApiKeyView[]>([]);
+  const [keysLoading, setKeysLoading] = useState(false);
+  const [keysLoaded, setKeysLoaded] = useState(false);
+  const [keyName, setKeyName] = useState("");
+  const [keyBusy, setKeyBusy] = useState(false);
+  const [keyError, setKeyError] = useState<string | null>(null);
+  const [createdKeySecret, setCreatedKeySecret] = useState<string | null>(null);
+
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [origin, setOrigin] = useState("https://cinepull.firetable.tech");
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      setOrigin(window.location.origin);
+    }
+  }, []);
+
+  const authenticated = Boolean(summary?.authenticated);
+
+  const loadApiKeys = useCallback(async () => {
+    const seq = ++keysLoadSeqRef.current;
+    setKeysLoading(true);
+    setKeyError(null);
+    try {
+      const res = await fetch("/api/keys", {
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      if (seq !== keysLoadSeqRef.current) return;
+      if (!res.ok) {
+        setApiKeys([]);
+        return;
+      }
+      const data = (await res.json()) as { keys?: MaskedApiKeyView[] };
+      if (seq !== keysLoadSeqRef.current) return;
+      setApiKeys(Array.isArray(data.keys) ? data.keys : []);
+      setKeysLoaded(true);
+    } catch {
+      if (seq !== keysLoadSeqRef.current) return;
+      setApiKeys([]);
+    } finally {
+      if (seq === keysLoadSeqRef.current) {
+        setKeysLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const agentVisible = open && authenticated && activePanel === "agent";
+    if (!authenticated) {
+      wasAuthenticatedRef.current = false;
+      wasAgentVisibleRef.current = false;
+      keysLoadSeqRef.current += 1;
+      setApiKeys([]);
+      setKeysLoaded(false);
+      setKeysLoading(false);
+      return;
+    }
+    const becameAuthenticated = !wasAuthenticatedRef.current;
+    const becameAgentVisible = agentVisible && !wasAgentVisibleRef.current;
+    wasAuthenticatedRef.current = true;
+    wasAgentVisibleRef.current = agentVisible;
+    if (becameAuthenticated || becameAgentVisible) {
+      void loadApiKeys();
+    }
+  }, [open, authenticated, activePanel, loadApiKeys]);
+
+  // Sync React open prop -> native <dialog>.showModal() / closeTopLayer()
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (open && !dialog.open) {
+      dialog.removeAttribute("data-closing");
+      dialog.showModal();
+    } else if (!open && dialog.open) {
+      void closeTopLayer(dialog);
+    }
+  }, [open]);
+
+  // Native cancel, close, and Safari closedBy backdrop fallback
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    const handleCancel = (e: Event) => {
+      e.preventDefault();
+      void closeTopLayer(dialog);
+    };
+
+    const handleClose = () => {
+      onClose();
+    };
+
+    dialog.addEventListener("cancel", handleCancel);
+    dialog.addEventListener("close", handleClose);
+
+    let handleBackdropClick: ((event: MouseEvent) => void) | null = null;
+    if (!("closedBy" in HTMLDialogElement.prototype)) {
+      handleBackdropClick = (event: MouseEvent) => {
+        if (event.target !== dialog) return;
+        const r = dialog.getBoundingClientRect();
+        const inside =
+          r.top <= event.clientY &&
+          event.clientY <= r.top + r.height &&
+          r.left <= event.clientX &&
+          event.clientX <= r.left + r.width;
+        if (!inside) {
+          void closeTopLayer(dialog);
+        }
+      };
+      dialog.addEventListener("click", handleBackdropClick);
+    }
+
+    return () => {
+      dialog.removeEventListener("cancel", handleCancel);
+      dialog.removeEventListener("close", handleClose);
+      if (handleBackdropClick) {
+        dialog.removeEventListener("click", handleBackdropClick);
+      }
+    };
+  }, [onClose]);
+
+  const handleCopy = async (id: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      // Clipboard may be restricted in headless contexts
+    }
+    setCopiedId(id);
+    window.setTimeout(() => {
+      setCopiedId((cur) => (cur === id ? null : cur));
+    }, 1200);
+  };
+
+  const handleSocialAuth = async (provider: "github" | "google") => {
+    setAuthError(null);
+    setAuthNotice(null);
+    if (!publicConfig.providers[provider]) {
+      setAuthError(t("auth.oauthUnavailable"));
+      return;
+    }
+    setAuthBusy(true);
+    try {
+      const res = await authClient.signIn.social({
+        provider,
+        callbackURL: "/",
+      });
+      if (res?.error) {
+        setAuthError(res.error.message || t("auth.invalidCreds"));
+      }
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : t("auth.invalidCreds"));
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleEmailSubmit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setAuthError(null);
+    setAuthNotice(null);
+    setAuthBusy(true);
+    try {
+      if (authMode === "signup") {
+        const res = await authClient.signUp.email({
+          email: email.trim(),
+          password,
+          name: name.trim() || email.trim().split("@")[0] || "Cinepull User",
+          callbackURL: "/login/verified",
+        });
+        if (res?.error) {
+          setAuthError(res.error.message || t("auth.invalidCreds"));
+          return;
+        }
+        const refreshed = await onRefreshSummary();
+        if (refreshed?.authenticated) {
+          await loadApiKeys();
+          onPanelChange("missions");
+        } else {
+          setAuthNotice(t("auth.checkEmail"));
+        }
+      } else {
+        const res = await authClient.signIn.email({
+          email: email.trim(),
+          password,
+        });
+        if (res?.error) {
+          setAuthError(res.error.message || t("auth.invalidCreds"));
+          return;
+        }
+        await loadApiKeys();
+        await onRefreshSummary();
+        onPanelChange("missions");
+      }
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : t("auth.invalidCreds"));
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    setAuthError(null);
+    setAuthNotice(null);
+    setMissionError(null);
+    setKeyError(null);
+    setCreatedKeySecret(null);
+    keysLoadSeqRef.current += 1;
+    setApiKeys([]);
+    setKeysLoaded(false);
+    setKeysLoading(false);
+    try {
+      await authClient.signOut();
+    } finally {
+      await onRefreshSummary();
+    }
+  };
+
+  const handleConnectGithub = async () => {
+    setMissionError(null);
+    if (!publicConfig.providers.github) {
+      setMissionError(t("auth.oauthUnavailable"));
+      return;
+    }
+    try {
+      await authClient.linkSocial({
+        provider: "github",
+        callbackURL: "/",
+      });
+    } catch (err) {
+      setMissionError(err instanceof Error ? err.message : t("error.generic"));
+    }
+  };
+
+  const handleStarMission = async () => {
+    if (missionInFlightRef.current || starCompleted) return;
+    missionInFlightRef.current = true;
+    setMissionError(null);
+    setMissionBusy("github");
+    try {
+      const res = await fetch("/api/missions/github-star", {
+        method: "POST",
+        credentials: "same-origin",
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: { code?: string; message?: string };
+      };
+      if (!res.ok) {
+        if (body.error?.code === "GITHUB_NOT_LINKED") {
+          setMissionError(t("m1.notLinked"));
+        } else {
+          setMissionError(body.error?.message || t("error.generic"));
+        }
+        return;
+      }
+      await onRefreshSummary();
+    } catch {
+      setMissionError(t("error.generic"));
+    } finally {
+      missionInFlightRef.current = false;
+      setMissionBusy(null);
+    }
+  };
+
+  const handleXMission = async () => {
+    if (missionInFlightRef.current || xCompleted) return;
+    missionInFlightRef.current = true;
+    setMissionError(null);
+    setMissionBusy("x");
+    try {
+      const res = await fetch("/api/missions/x-follow", {
+        method: "POST",
+        credentials: "same-origin",
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: { message?: string };
+      };
+      if (!res.ok) {
+        setMissionError(body.error?.message || t("error.generic"));
+        return;
+      }
+      await onRefreshSummary();
+    } catch {
+      setMissionError(t("error.generic"));
+    } finally {
+      missionInFlightRef.current = false;
+      setMissionBusy(null);
+    }
+  };
+
+  const handleCreateKey = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const label = keyName.trim();
+    if (!label) return;
+    setKeyBusy(true);
+    setKeyError(null);
+    try {
+      const res = await fetch("/api/keys", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: label }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        key?: string;
+        error?: { message?: string };
+      };
+      if (!res.ok) {
+        setKeyError(body.error?.message || t("error.generic"));
+        return;
+      }
+      if (body.key) {
+        setCreatedKeySecret(body.key);
+      }
+      setKeyName("");
+      await loadApiKeys();
+    } catch {
+      setKeyError(t("error.generic"));
+    } finally {
+      setKeyBusy(false);
+    }
+  };
+
+  const handleRevokeKey = async (id: string) => {
+    setKeyError(null);
+    try {
+      const res = await fetch(`/api/keys/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        credentials: "same-origin",
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as {
+          error?: { message?: string };
+        };
+        setKeyError(body.error?.message || t("error.generic"));
+        return;
+      }
+      await loadApiKeys();
+    } catch {
+      setKeyError(t("error.generic"));
+    }
+  };
+
+  const maxQualityLabel =
+    summary?.maxQuality === "4k" ? "4K UHD" : summary?.maxQuality === "1080p" ? "1080p" : "720p";
+
+  const dialogTitle = authenticated
+    ? summary?.user?.name || summary?.user?.email || "@cinepull"
+    : t("auth.title");
+
+  let dialogSub = t("auth.guestSub");
+  if (authenticated && summary) {
+    const remaining =
+      summary.totalRemaining === null ? t("auth.unlimited") : String(summary.totalRemaining);
+    dialogSub = `${remaining} ${t("creditsUnit")} · ${maxQualityLabel} ${t("unlocked")}`;
+  } else if (summary && !summary.publicMode) {
+    dialogSub = t("auth.selfHostSub");
+  }
+
+  const githubLinked = Boolean(summary?.missions.githubStar.githubLinked);
+  const starCompleted = Boolean(summary?.missions.githubStar.completed);
+  const xCompleted = Boolean(summary?.missions.xFollow.completed);
+  const recentLogs = summary?.recentLogs ?? [];
+
+  const mcpUrl = `${origin}/api/mcp`;
+  const curlCmd = `curl -X POST ${origin}/api/transcript -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '{"url":"..."}'`;
+  const hasGithub = Boolean(publicConfig.providers?.github);
+  const hasGoogle = Boolean(publicConfig.providers?.google);
+  const hasAnyOauth = hasGithub || hasGoogle;
+
+  return (
+    <dialog
+      ref={dialogRef}
+      id="accountDialog"
+      className="account-dialog"
+      closedby="any"
+      aria-labelledby="accountTitle"
+    >
+      <div className="dialog-head">
+        <div>
+          <h2 id="accountTitle">{dialogTitle}</h2>
+          <p id="accountSub" className="dialog-sub tabular">
+            {dialogSub}
+          </p>
+        </div>
+        <button
+          id="closeDialogBtn"
+          className="nav-link"
+          type="button"
+          data-strong="true"
+          onClick={() => {
+            if (dialogRef.current) {
+              void closeTopLayer(dialogRef.current);
+            }
+          }}
+        >
+          {t("modal.close")}
+        </button>
+      </div>
+
+      <div className="dialog-body">
+        <div id="authView" className="auth-layout" hidden={authenticated}>
+          <div className="auth-stack">
+            <button
+              id="githubSignBtn"
+              className="oauth-btn primary"
+              type="button"
+              hidden={!hasGithub}
+              disabled={authBusy}
+              onClick={() => void handleSocialAuth("github")}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.18-3.37-1.18-.45-1.15-1.11-1.46-1.11-1.46-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.9 1.53 2.34 1.09 2.91.83.09-.65.35-1.09.64-1.34-2.22-.25-4.56-1.11-4.56-4.95 0-1.09.39-1.99 1.03-2.69-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.03a9.5 9.5 0 0 1 5 0c1.91-1.3 2.75-1.03 2.75-1.03.55 1.38.2 2.4.1 2.65.64.7 1.03 1.6 1.03 2.69 0 3.85-2.34 4.7-4.57 4.95.36.31.68.92.68 1.85v2.75c0 .27.18.58.69.48A10 10 0 0 0 12 2Z" />
+              </svg>
+              <span>{t("auth.github")}</span>
+            </button>
+            <button
+              id="googleSignBtn"
+              className={hasGithub ? "oauth-btn" : "oauth-btn primary"}
+              type="button"
+              hidden={!hasGoogle}
+              disabled={authBusy}
+              onClick={() => void handleSocialAuth("google")}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12.48 10.92v3.28h7.84c-.24 1.84-.853 3.187-1.787 4.133-1.147 1.147-2.933 2.4-6.053 2.4-4.827 0-8.6-3.893-8.6-8.72s3.773-8.72 8.6-8.72c2.6 0 4.507 1.027 5.907 2.347l2.307-2.307C18.747 1.44 16.133 0 12.48 0 5.867 0 .307 5.387.307 12s5.56 12 12.173 12c3.573 0 6.267-1.173 8.373-3.36 2.16-2.16 2.84-5.213 2.84-7.667 0-.76-.053-1.467-.173-2.053H12.48z" />
+              </svg>
+              <span>{t("auth.google")}</span>
+            </button>
+
+            <div className="divider-line" hidden={!hasAnyOauth}>
+              <span>{t("auth.or")}</span>
+            </div>
+
+            <form id="emailAuthForm" className="auth-stack" onSubmit={handleEmailSubmit}>
+              {authMode === "signup" ? (
+                <div>
+                  <label className="field-label" htmlFor="authName">
+                    {t("auth.name")}
+                  </label>
+                  <input
+                    id="authName"
+                    className="field-input"
+                    type="text"
+                    placeholder={t("auth.namePlaceholder")}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                </div>
+              ) : null}
+              <div>
+                <label className="field-label" htmlFor="authEmail">
+                  {t("auth.email")}
+                </label>
+                <input
+                  id="authEmail"
+                  className="field-input"
+                  type="email"
+                  placeholder="you@domain.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                />
+              </div>
+              <div>
+                <label className="field-label" htmlFor="authPass">
+                  {t("auth.password")}
+                </label>
+                <input
+                  id="authPass"
+                  className="field-input"
+                  type="password"
+                  placeholder={t("auth.passPlaceholder")}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                />
+              </div>
+              {authError ? (
+                <p id="authError" className="inline-alert" role="alert">
+                  {authError}
+                </p>
+              ) : null}
+              {authNotice ? (
+                <p id="authNotice" className="auth-note" role="status">
+                  {authNotice}
+                </p>
+              ) : null}
+              <button
+                className={hasAnyOauth ? "oauth-btn" : "oauth-btn primary"}
+                type="submit"
+                disabled={authBusy}
+              >
+                {authMode === "signup" ? t("auth.signUpBtn") : t("auth.emailBtn")}
+              </button>
+              <button
+                id="authModeToggle"
+                className="text-opt"
+                type="button"
+                onClick={() => {
+                  setAuthError(null);
+                  setAuthNotice(null);
+                  setAuthMode((m) => (m === "signin" ? "signup" : "signin"));
+                }}
+              >
+                {authMode === "signin" ? t("auth.switchToSignUp") : t("auth.switchToSignIn")}
+              </button>
+            </form>
+          </div>
+
+          <div>
+            <p className="auth-note">{t("auth.note")}</p>
+            <table className="tier-table">
+              <thead>
+                <tr>
+                  <th>{t("tier.colState")}</th>
+                  <th>{t("tier.colDaily")}</th>
+                  <th>{t("tier.colMax")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>{t("tier.guest")}</td>
+                  <td className="tabular">3 {t("cr")}</td>
+                  <td>720p</td>
+                </tr>
+                <tr>
+                  <td>{t("tier.signed")}</td>
+                  <td className="tabular">8 {t("cr")}</td>
+                  <td>1080p + API</td>
+                </tr>
+                <tr>
+                  <td>{t("tier.starred")}</td>
+                  <td className="tabular">20 {t("cr")}</td>
+                  <td>4K UHD</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="accountView" hidden={!authenticated}>
+          <div className="underline-tabs">
+            <div className="tab-group" role="tablist" aria-label="Account sections">
+              <button
+                className="u-tab"
+                type="button"
+                role="tab"
+                aria-selected={activePanel === "missions"}
+                data-panel="missions"
+                onClick={() => onPanelChange("missions")}
+              >
+                {t("tab.missions")}
+              </button>
+              <button
+                className="u-tab"
+                type="button"
+                role="tab"
+                aria-selected={activePanel === "agent"}
+                data-panel="agent"
+                onClick={() => onPanelChange("agent")}
+              >
+                {t("tab.agent")}
+              </button>
+              <button
+                className="u-tab"
+                type="button"
+                role="tab"
+                aria-selected={activePanel === "logs"}
+                data-panel="logs"
+                onClick={() => onPanelChange("logs")}
+              >
+                {t("tab.logs")}
+              </button>
+            </div>
+            <button id="signOutBtn" className="nav-link" type="button" onClick={handleSignOut}>
+              {t("auth.signOut")}
+            </button>
+          </div>
+
+          <div id="panelMissions" className="tab-panel" hidden={activePanel !== "missions"}>
+            {missionError ? (
+              <p className="inline-alert" role="alert">
+                {missionError}
+              </p>
+            ) : null}
+            <div className="hairline-row">
+              <div>
+                <div className="row-title">{t("m1.title")}</div>
+                <div className="row-desc">{t("m1.desc")}</div>
+              </div>
+              {githubLinked ? (
+                <button className="row-btn" type="button" data-done="true" disabled>
+                  {t("m1.status")}
+                </button>
+              ) : (
+                <button className="row-btn" type="button" onClick={handleConnectGithub}>
+                  {t("m1.connectBtn")}
+                </button>
+              )}
+            </div>
+            <div className="hairline-row">
+              <div>
+                <div className="row-title">{t("m2.title")}</div>
+                <div className="row-desc">{t("m2.desc")}</div>
+              </div>
+              <button
+                id="starMissionBtn"
+                className="row-btn"
+                type="button"
+                data-done={starCompleted ? "true" : "false"}
+                disabled={starCompleted || missionBusy === "github"}
+                onClick={handleStarMission}
+              >
+                {starCompleted ? t("m2.done") : t("m2.btn")}
+              </button>
+            </div>
+            <div className="hairline-row">
+              <div>
+                <div className="row-title">{t("m3.title")}</div>
+                <div className="row-desc">{t("m3.desc")}</div>
+              </div>
+              <button
+                id="xMissionBtn"
+                className="row-btn"
+                type="button"
+                data-done={xCompleted ? "true" : "false"}
+                disabled={xCompleted || missionBusy === "x"}
+                onClick={handleXMission}
+              >
+                {xCompleted ? t("m3.done") : t("m3.btn")}
+              </button>
+            </div>
+          </div>
+
+          <div id="panelAgent" className="tab-panel" hidden={activePanel !== "agent"}>
+            <form className="key-form" onSubmit={handleCreateKey}>
+              <input
+                id="apiKeyNameInput"
+                className="field-input"
+                type="text"
+                maxLength={32}
+                placeholder={t("keys.namePlaceholder")}
+                value={keyName}
+                onChange={(e) => setKeyName(e.target.value)}
+                required
+              />
+              <button id="createApiKeyBtn" className="oauth-btn" type="submit" disabled={keyBusy}>
+                {keyBusy ? t("keys.creating") : t("keys.create")}
+              </button>
+            </form>
+
+            {keyError ? (
+              <p className="inline-alert" role="alert">
+                {keyError}
+              </p>
+            ) : null}
+
+            {createdKeySecret ? (
+              <div className="key-list">
+                <p className="row-desc">{t("keys.createdNotice")}</p>
+                <div className="code-line">
+                  <code id="createdApiKeyValue">{createdKeySecret}</code>
+                  <button
+                    className="nav-link"
+                    type="button"
+                    data-copy={createdKeySecret}
+                    onClick={() => void handleCopy("created-key", createdKeySecret)}
+                  >
+                    {copiedId === "created-key" ? t("copied") : t("copy")}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            <div className="key-list">
+              {keysLoading && !keysLoaded ? null : apiKeys.length === 0 ? (
+                <div className="code-line">
+                  <code>{t("keys.empty")}</code>
+                </div>
+              ) : (
+                apiKeys.map((k) => {
+                  const preview = `${k.start ?? k.prefix ?? "cp_live_"}••••`;
+                  return (
+                    <div key={k.id} className="hairline-row">
+                      <div>
+                        <div className="row-title">{k.name || "API Key"}</div>
+                        <div className="row-desc tabular">{preview}</div>
+                      </div>
+                      <div className="key-actions">
+                        <button
+                          className="row-btn"
+                          type="button"
+                          onClick={() => void handleRevokeKey(k.id)}
+                        >
+                          {t("keys.revoke")}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="code-line">
+              <code>MCP: {mcpUrl}</code>
+              <button
+                className="nav-link"
+                type="button"
+                data-copy={mcpUrl}
+                onClick={() => void handleCopy("mcp-url", mcpUrl)}
+              >
+                {copiedId === "mcp-url" ? t("copied") : t("copy")}
+              </button>
+            </div>
+            <div className="code-line">
+              <code>{curlCmd}</code>
+              <button
+                className="nav-link"
+                type="button"
+                data-copy={curlCmd}
+                onClick={() => void handleCopy("curl-cmd", curlCmd)}
+              >
+                {copiedId === "curl-cmd" ? t("copied") : t("copy")}
+              </button>
+            </div>
+          </div>
+
+          <div id="panelLogs" className="tab-panel" hidden={activePanel !== "logs"}>
+            <table className="tier-table">
+              <thead>
+                <tr>
+                  <th>{t("log.source")}</th>
+                  <th>{t("log.target")}</th>
+                  <th>{t("log.credits")}</th>
+                  <th>{t("log.retention")}</th>
+                </tr>
+              </thead>
+              <tbody id="ledgerBody">
+                {recentLogs.length === 0 ? (
+                  <tr>
+                    <td colSpan={4}>{t("log.empty")}</td>
+                  </tr>
+                ) : (
+                  recentLogs.map((item) => {
+                    const delta =
+                      item.creditDelta > 0 ? `+${item.creditDelta}` : String(item.creditDelta);
+                    return (
+                      <tr key={item.id}>
+                        <td>{item.source}</td>
+                        <td>
+                          {item.platform} {item.quality}
+                        </td>
+                        <td className="tabular">{delta}</td>
+                        <td className="tabular">
+                          {formatLogRetention(item.cleanupAt, item.quality, t)}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </dialog>
+  );
+}

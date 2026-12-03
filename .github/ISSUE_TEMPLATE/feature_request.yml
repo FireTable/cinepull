@@ -1,0 +1,23 @@
+name: Feature Request
+description: Propose a new platform, MCP capability, or enhancement for Cinepull
+title: "[Feat]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Share your idea for Cinepull. Please do **not** include any real API keys or credentials.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What workflow or platform limitation does this address?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Outline the API, MCP tool, or UI behavior you have in mind.
+    validations:
+      required: true

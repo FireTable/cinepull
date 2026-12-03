@@ -1,0 +1,34 @@
+name: Bug Report
+description: Report a reproducible bug in Cinepull
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! **Never paste real API keys (`cp_live_...`), `.env` files, cookies, or private tokens.**
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the expected vs. actual behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Mode (`PUBLIC_MODE=false` or `true`)
+        2. Command / URL pattern / endpoint
+        3. Error code or response
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: |
+        - Deployment: Docker / Local Node 24
+        - OS & Arch: macOS arm64 / Linux amd64
+        - Health output (`/api/health` without secrets):

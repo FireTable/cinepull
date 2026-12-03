@@ -1,0 +1,18 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "options": {
+    "typeAware": true
+  },
+  "categories": {
+    "correctness": "error"
+  },
+  "rules": {},
+  "ignorePatterns": [
+    ".next/**",
+    ".next-*/**",
+    "node_modules/**",
+    "coverage/**",
+    "data/**",
+    ".data-tmp/**"
+  ]
+}
