@@ -6,6 +6,7 @@ import { type FormEvent, useEffect, useState } from "react";
 
 import { SilkCanvas } from "@/components/silk-canvas";
 import { authClient } from "@/lib/auth/client";
+import { startLogtoSignIn, subscribeFiretableAuth } from "@/lib/auth/logto-popup";
 import type { Lang } from "@/lib/i18n";
 import { normalizeLang, translate } from "@/lib/i18n";
 import type { PublicClientConfig } from "@/lib/window-config";
@@ -40,11 +41,34 @@ export function LoginCard({ segment, initialError }: LoginCardProps) {
   }, []);
 
   const t = (key: Parameters<typeof translate>[1]) => translate(lang, key);
-  const hasGithub = Boolean(providers.github);
-  const hasGoogle = Boolean(providers.google);
+  const hasLogto = Boolean(providers.logto);
+  const hasGithub = hasLogto || Boolean(providers.github);
+  const hasGoogle = hasLogto || Boolean(providers.google);
   const hasAnyOauth = hasGithub || hasGoogle;
 
+  // FireTable ID popup reports completion over BroadcastChannel("firetable-auth")
+  useEffect(() => {
+    if (!hasLogto) return;
+    return subscribeFiretableAuth((message) => {
+      if (!message.ok) {
+        setError(translate(normalizeLang(document.documentElement.lang), "auth.completeFailed"));
+        return;
+      }
+      router.push("/");
+    });
+  }, [hasLogto, router]);
+
+  const handleLogto = (method: "github" | "google" | "email") => {
+    setError(null);
+    setNotice(null);
+    startLogtoSignIn(method, "/");
+  };
+
   const handleSocial = async (provider: "github" | "google") => {
+    if (hasLogto) {
+      handleLogto(provider);
+      return;
+    }
     setError(null);
     setNotice(null);
     if (!providers[provider]) {
@@ -156,9 +180,20 @@ export function LoginCard({ segment, initialError }: LoginCardProps) {
                 </svg>
                 <span>{t("auth.google")}</span>
               </button>
+              {hasLogto ? (
+                <button
+                  id="loginFiretableIdBtn"
+                  className="oauth-btn"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => handleLogto("email")}
+                >
+                  <span>{t("auth.firetableId")}</span>
+                </button>
+              ) : null}
 
               <div className="divider-line" hidden={!hasAnyOauth}>
-                <span>{t("auth.or")}</span>
+                <span>{hasLogto ? t("auth.orLegacy") : t("auth.or")}</span>
               </div>
 
               <form className="auth-stack" onSubmit={handleSubmit}>

@@ -3,6 +3,7 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { authClient } from "@/lib/auth/client";
+import { startLogtoSignIn, subscribeFiretableAuth } from "@/lib/auth/logto-popup";
 import type { AccountSummary } from "@/lib/credits/quotas";
 import type { I18nKey } from "@/lib/i18n";
 import { formatRemainingCountdown } from "@/lib/i18n";
@@ -137,6 +138,7 @@ export function AccountDialog({
   }, []);
 
   const authenticated = Boolean(summary?.authenticated);
+  const hasLogto = Boolean(publicConfig.providers?.logto);
 
   const loadApiKeys = useCallback(async () => {
     const seq = ++keysLoadSeqRef.current;
@@ -185,6 +187,23 @@ export function AccountDialog({
       void loadApiKeys();
     }
   }, [open, authenticated, activePanel, loadApiKeys]);
+
+  // FireTable ID popup reports completion over BroadcastChannel("firetable-auth")
+  useEffect(() => {
+    if (!hasLogto) return;
+    return subscribeFiretableAuth((message) => {
+      setAuthBusy(false);
+      if (!message.ok) {
+        setAuthError(t("auth.completeFailed"));
+        return;
+      }
+      setAuthError(null);
+      setAuthNotice(null);
+      void onRefreshSummary().then((refreshed) => {
+        if (refreshed?.authenticated) onPanelChange("missions");
+      });
+    });
+  }, [hasLogto, onRefreshSummary, onPanelChange, t]);
 
   // Sync React open prop -> native <dialog>.showModal() / closeTopLayer()
   useEffect(() => {
@@ -253,7 +272,17 @@ export function AccountDialog({
     }, 1200);
   };
 
+  const handleLogtoAuth = (method: "github" | "google" | "email") => {
+    setAuthError(null);
+    setAuthNotice(null);
+    startLogtoSignIn(method);
+  };
+
   const handleSocialAuth = async (provider: "github" | "google") => {
+    if (hasLogto) {
+      handleLogtoAuth(provider);
+      return;
+    }
     setAuthError(null);
     setAuthNotice(null);
     if (!publicConfig.providers[provider]) {
@@ -485,8 +514,8 @@ export function AccountDialog({
 
   const mcpUrl = `${origin}/api/mcp`;
   const curlCmd = `curl -X POST ${origin}/api/transcript -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '{"url":"..."}'`;
-  const hasGithub = Boolean(publicConfig.providers?.github);
-  const hasGoogle = Boolean(publicConfig.providers?.google);
+  const hasGithub = hasLogto || Boolean(publicConfig.providers?.github);
+  const hasGoogle = hasLogto || Boolean(publicConfig.providers?.google);
   const hasAnyOauth = hasGithub || hasGoogle;
 
   return (
@@ -548,9 +577,20 @@ export function AccountDialog({
               </svg>
               <span>{t("auth.google")}</span>
             </button>
+            {hasLogto ? (
+              <button
+                id="firetableIdSignBtn"
+                className="oauth-btn"
+                type="button"
+                disabled={authBusy}
+                onClick={() => handleLogtoAuth("email")}
+              >
+                <span>{t("auth.firetableId")}</span>
+              </button>
+            ) : null}
 
             <div className="divider-line" hidden={!hasAnyOauth}>
-              <span>{t("auth.or")}</span>
+              <span>{hasLogto ? t("auth.orLegacy") : t("auth.or")}</span>
             </div>
 
             <form id="emailAuthForm" className="auth-stack" onSubmit={handleEmailSubmit}>
