@@ -15,7 +15,7 @@ Cinepull operates in two runtime modes controlled by `PUBLIC_MODE`.
 ## Authentication & API Keys (`lib/auth/`)
 
 - **Better Auth (`lib/auth/config.ts`)**: Supports email + password (with Resend email verification redirecting to `/login/verified`), GitHub OAuth, and Google OAuth.
-- **FireTable ID / Logto (optional)**: With `LOGTO_ENDPOINT`, `LOGTO_APP_ID`, and `LOGTO_APP_SECRET` set, the GitHub/Google buttons and a "Continue with FireTable ID" button sign in through Logto (OIDC, PKCE) in a popup. Better Auth still issues the local session. See [FireTable ID (Logto)](LOGTO.md).
+- **FireTable ID / Logto (optional)**: With `LOGTO_ENDPOINT`, `LOGTO_APP_ID`, and `LOGTO_APP_SECRET` set, the sign-in view collapses into a single **"Continue with FireTable"** button that signs in through Logto (OIDC, PKCE) in a popup. Better Auth still issues the local session. See [FireTable ID (Logto)](LOGTO.md).
 - **Admin Bootstrap (`INITIAL_ADMIN_EMAIL`)**: Any user signing up/signing in with `INITIAL_ADMIN_EMAIL` is promoted to `roleId = "admin"` with unlimited credits and access to `/api/admin/*`.
 - **API Keys (`@better-auth/api-key`)**: Signed-in users can mint up to 5 `cp_live_...` keys via `POST /api/keys` (plaintext shown once at creation; verified via `verifyApiKeyAndUser`).
 

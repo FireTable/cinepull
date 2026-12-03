@@ -90,3 +90,12 @@ export function PlatformsRow({ hidden }: { hidden: boolean }) {
     </div>
   );
 }
+
+/** Monochrome FireTable emblem for the unified Logto sign-in CTA. */
+export function FireTableMark() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12.6 2.2c.4 2.4-.5 4.4-2.1 5.9-1.2 1.1-1.9 2.3-1.9 3.7 0 1.4.8 2.5 2.1 3 .2-1.5 1.1-2.6 2.5-3.4.2 1.6.9 2.7 2 3.5.7.5 1.3 1.3 1.3 2.3 0 2.6-2.1 4.6-4.8 4.6-3.1 0-5.4-2.3-5.4-5.6 0-3.1 1.8-5.8 3.9-8 1.3-1.4 2.2-3.1 2.4-6Z" />
+    </svg>
+  );
+}

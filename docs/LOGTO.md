@@ -12,10 +12,10 @@ sequenceDiagram
     participant P as Popup (same origin)
     participant C as Cinepull
     participant L as Logto
-    U->>P: window.open(/api/sso/logto?method=github&display=popup&returnTo=/)
+    U->>P: window.open(/api/sso/logto?method=email&display=popup&returnTo=/)
     P->>C: GET /api/sso/logto
-    C-->>P: 302 to Logto /oidc/auth (state cookie, PKCE, direct_sign_in)
-    P->>L: Sign in (GitHub / Google / email)
+    C-->>P: 302 to Logto /oidc/auth (state cookie, PKCE)
+    P->>L: Sign in (Google / GitHub / Email / Passkey)
     L-->>P: 302 /api/auth/callback/logto?code=...
     P->>C: Better Auth exchanges code, verifies id_token, links account, sets session
     C-->>P: 302 /login/complete?display=popup&returnTo=/
@@ -25,11 +25,10 @@ sequenceDiagram
 
 - **Provider**: Better Auth `genericOAuth` plugin, provider id `logto`, OIDC discovery at `${LOGTO_ENDPOINT}/oidc/.well-known/openid-configuration`, PKCE, scopes `openid profile email`. ID tokens are verified against the discovery JWKS with a nonce.
 - **Callback URL**: `${BETTER_AUTH_URL}/api/auth/callback/logto`. Better Auth 1.7 routes generic OAuth providers through the core `/callback/:id` endpoint (older Better Auth versions used `/api/auth/oauth2/callback/:id`).
-- **Entry points**: the GitHub and Google buttons (`#githubSignBtn`, `#googleSignBtn`, `#loginGithubBtn`, `#loginGoogleBtn`) send `direct_sign_in=social:github` / `social:google` so Logto skips its own sign-in page. "Continue with FireTable ID" (`#firetableIdSignBtn`, `#loginFiretableIdBtn`) opens the regular Logto page for email sign-in or sign-up.
+- **Unified Entry Point**: When Logto is enabled, both `AccountDialog` and `/login` replace the separate GitHub/Google buttons and local email/password form with a single primary **"Continue with FireTable"** button (`#firetableIdSignBtn` / `#loginFiretableIdBtn`), opening Logto's central sign-in page (`method=email`, which offers Google, GitHub, Email, and Passkey together). When Logto is disabled, the standard direct GitHub/Google buttons (`#githubSignBtn`, `#googleSignBtn`, `#loginGithubBtn`, `#loginGoogleBtn`) and local email/password form (`#emailAuthForm`) remain active for self-hosters. (`/api/sso/logto` also supports `method=github|google` with `direct_sign_in=social:*` if invoked directly.)
 - **Popup vs redirect**: desktop opens a centered 460×640 popup. Touch devices, narrow screens, browsers without `BroadcastChannel`, or a blocked popup fall back to a full-page redirect. `/login/complete` then navigates back to `returnTo`.
 - **`returnTo` safety**: only same-origin relative paths are accepted (`lib/auth/logto.ts#sanitizeReturnTo`). Absolute URLs, `//host`, backslashes, control characters, `/api/*`, and `/login/complete` fall back to `/`.
 - **Account linking**: `account.accountLinking.trustedProviders = ["logto"]`. A Logto sign-in whose email matches an existing **verified** local user is linked to that user. The Logto subject (`sub`) is stored as `account.account_id` with `provider_id = 'logto'`, so a later migration can map users one-to-one.
-- **Legacy email form**: the local email/password form stays available below the Logto buttons as a fallback.
 
 ## Configuration
 
@@ -66,4 +65,4 @@ LOGTO_ENDPOINT=https://auth.example.com LOGTO_APP_ID=... LOGTO_APP_SECRET=... \
 pnpm dev
 ```
 
-Open `http://localhost:3000`, open the account dialog, and choose "Continue with FireTable ID". After the popup closes, the account summary updates in place.
+Open `http://localhost:3000`, open the account dialog, and choose "Continue with FireTable". After the popup closes, the account summary updates in place.
