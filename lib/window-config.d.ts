@@ -5,6 +5,8 @@ export interface PublicClientConfig {
   providers: {
     github: boolean;
     google: boolean;
+    /** Present (true) only when Logto / FireTable ID sign-in is configured */
+    logto?: boolean;
   };
   githubStarRepo: string;
   xHandle: string;

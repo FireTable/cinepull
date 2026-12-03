@@ -1,3 +1,4 @@
+import { type LogtoConfig, parseLogtoConfig } from "./auth/logto";
 import type { PublicClientConfig } from "./window-config.d.ts";
 
 export type DeliveryMode = "local" | "r2";
@@ -47,9 +48,11 @@ export interface ServerConfig {
   rateLimitApiKeyMax: number;
   trustProxyTestIp: boolean;
   trustProxy: boolean;
+  logto?: LogtoConfig;
   providers: {
     github: boolean;
     google: boolean;
+    logto: boolean;
   };
   r2Configured: boolean;
   ssrfTestAllowOrigins: string[];
@@ -128,6 +131,7 @@ export function getServerConfig(): ServerConfig {
   const githubClientSecret = nonEmpty(process.env.GITHUB_CLIENT_SECRET);
   const googleClientId = nonEmpty(process.env.GOOGLE_CLIENT_ID);
   const googleClientSecret = nonEmpty(process.env.GOOGLE_CLIENT_SECRET);
+  const logto = parseLogtoConfig(process.env);
 
   const r2Configured = Boolean(
     nonEmpty(process.env.R2_ACCOUNT_ID) &&
@@ -176,9 +180,11 @@ export function getServerConfig(): ServerConfig {
     rateLimitApiKeyMax: parsePositiveInt(process.env.RATE_LIMIT_API_KEY_MAX, 20),
     trustProxyTestIp: nodeEnv !== "production" && process.env.TRUST_PROXY_TEST_IP === "true",
     trustProxy: process.env.TRUST_PROXY === "true",
+    ...(logto ? { logto } : {}),
     providers: {
       github: Boolean(githubClientId && githubClientSecret),
       google: Boolean(googleClientId && googleClientSecret),
+      logto: Boolean(logto),
     },
     r2Configured,
     ssrfTestAllowOrigins: parseSsrfTestAllowOrigins(process.env.SSRF_TEST_ALLOW_ORIGINS, nodeEnv),
@@ -227,13 +233,27 @@ export function getR2Config(): R2Config | null {
   };
 }
 
+/**
+ * Public provider flags. `logto` is only present when enabled so the flag-off
+ * shape stays exactly `{ github, google }`.
+ */
+export function toPublicProviders(
+  providers: ServerConfig["providers"],
+): PublicClientConfig["providers"] {
+  return {
+    github: providers.github,
+    google: providers.google,
+    ...(providers.logto ? { logto: true } : {}),
+  };
+}
+
 export function getPublicClientConfig(): PublicClientConfig {
   const cfg = getServerConfig();
   return {
     publicMode: cfg.publicMode,
     deliveryMode: cfg.deliveryMode,
     ...(cfg.turnstileSiteKey ? { turnstileSiteKey: cfg.turnstileSiteKey } : {}),
-    providers: cfg.providers,
+    providers: toPublicProviders(cfg.providers),
     githubStarRepo: cfg.githubStarRepo,
     xHandle: cfg.xHandle,
   };

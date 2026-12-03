@@ -3,9 +3,11 @@ import { APIError, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { createAuthMiddleware } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
+import { genericOAuth } from "better-auth/plugins/generic-oauth";
 import { eq, sql } from "drizzle-orm";
 
 import { getDb } from "@/db/client";
+import { type LogtoConfig, LOGTO_PROVIDER_ID, LOGTO_SCOPES } from "@/lib/auth/logto";
 import * as authSchema from "@/lib/auth/schema";
 import { sendVerificationEmail } from "@/lib/email/send-verification";
 import { getServerConfig } from "@/lib/env";
@@ -16,6 +18,51 @@ export function verificationRedirectUrl(rawUrl: string): string {
   const u = new URL(rawUrl);
   u.searchParams.set("callbackURL", "/login/verified");
   return u.toString();
+}
+
+type LogtoProfile = Record<string, unknown>;
+
+function pickString(profile: LogtoProfile, key: string): string | undefined {
+  const value = profile[key];
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+/** Maps Logto ID-token / userinfo claims onto the Better Auth user. */
+export function mapLogtoProfileToUser(profile: LogtoProfile): { name: string; image?: string } {
+  const email = pickString(profile, "email");
+  const name =
+    pickString(profile, "name") ??
+    pickString(profile, "username") ??
+    email?.split("@")[0] ??
+    "Cinepull User";
+  const image = pickString(profile, "picture");
+  return image ? { name, image } : { name };
+}
+
+/** Plugin + account-linking options added only when Logto is configured. */
+export function buildLogtoAuthOptions(logto: LogtoConfig) {
+  return {
+    plugin: genericOAuth({
+      config: [
+        {
+          providerId: LOGTO_PROVIDER_ID,
+          name: "FireTable ID",
+          discoveryUrl: logto.discoveryUrl,
+          clientId: logto.appId,
+          clientSecret: logto.appSecret,
+          scopes: [...LOGTO_SCOPES],
+          pkce: true,
+          mapProfileToUser: mapLogtoProfileToUser,
+        },
+      ],
+    }),
+    account: {
+      accountLinking: {
+        enabled: true,
+        trustedProviders: [LOGTO_PROVIDER_ID],
+      },
+    },
+  };
 }
 
 function createAuthInstance() {
@@ -58,6 +105,8 @@ function createAuthInstance() {
     trustedOrigins.add("http://localhost:*");
     trustedOrigins.add("http://127.0.0.1:*");
   }
+
+  const logtoOptions = cfg.logto ? buildLogtoAuthOptions(cfg.logto) : null;
 
   return betterAuth({
     baseURL,
@@ -159,6 +208,7 @@ function createAuthInstance() {
       ...(process.env.NODE_ENV !== "production" ? { freshAge: 0 } : {}),
     },
     ...(Object.keys(socialProviders).length > 0 ? { socialProviders } : {}),
+    ...(logtoOptions ? { account: logtoOptions.account } : {}),
     emailVerification: {
       autoSignInAfterVerification: true,
       sendVerificationEmail: async ({ user: u, url }) => {
@@ -195,6 +245,7 @@ function createAuthInstance() {
         enableMetadata: true,
         references: "user",
       }),
+      ...(logtoOptions ? [logtoOptions.plugin] : []),
       nextCookies(),
     ],
   });
@@ -222,6 +273,9 @@ function buildConfigFingerprint(): string {
     cfg.githubClientSecret ?? "",
     cfg.googleClientId ?? "",
     cfg.googleClientSecret ?? "",
+    cfg.logto?.discoveryUrl ?? "",
+    cfg.logto?.appId ?? "",
+    cfg.logto?.appSecret ?? "",
   ].join("|");
 }
 
