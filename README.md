@@ -138,3 +138,4 @@ In `PUBLIC_MODE=false`, `Authorization` is optional. In `PUBLIC_MODE=true`, gene
 - **[Code of Conduct](CODE_OF_CONDUCT.md)** — Contributor Covenant 2.1
 - **[Security Policy](SECURITY.md)** — report vulnerabilities privately, never in public issues
 - **[License (MIT)](LICENSE)** — Copyright (c) 2026 FireTable
+- **Hosted instance** — [dl.firetable.tech](https://dl.firetable.tech) ([Terms of Service](https://www.firetable.tech/terms) · [Privacy Policy](https://www.firetable.tech/privacy)). Self-hosted deployments are operated by their own administrators and are not covered by these policies.

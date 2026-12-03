@@ -114,3 +114,6 @@ Cinepull 在 **`/api/mcp`** 提供无状态 Streamable HTTP MCP 服务，并附�
 - **[文档索引](docs/README.md)** — 架构、REST API、认证与积分、MCP、安全设计、部署与 CI/测试
 - **[贡献指南](CONTRIBUTING.md)** — Conventional Commits 规范、零密钥守则与提交前检查
 - **[MIT 开源协议](LICENSE)** — Copyright (c) 2026 FireTable
+- **[行为准则](CODE_OF_CONDUCT.md)** — Contributor Covenant 2.1
+- **[安全策略](SECURITY.md)** — 漏洞请私下报告，不要提交公开 Issue
+- **官方托管实例** — [dl.firetable.tech](https://dl.firetable.tech)（[服务条款](https://www.firetable.tech/terms) · [隐私政策](https://www.firetable.tech/privacy)）。自托管实例由各自管理员运营，不适用上述政策。
