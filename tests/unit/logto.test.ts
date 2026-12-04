@@ -120,7 +120,7 @@ describe("Logto Better Auth options", () => {
     expect(provider).toMatchObject({
       providerId: "logto",
       discoveryUrl: "https://auth.example.com/oidc/.well-known/openid-configuration",
-      scopes: ["openid", "profile", "email"],
+      scopes: ["openid", "profile", "email", "identities", "offline_access"],
       pkce: true,
     });
   });

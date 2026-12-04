@@ -23,7 +23,7 @@ sequenceDiagram
     U->>C: GET /api/account/summary (refresh without reload)
 ```
 
-- **Provider**: Better Auth `genericOAuth` plugin, provider id `logto`, OIDC discovery at `${LOGTO_ENDPOINT}/oidc/.well-known/openid-configuration`, PKCE, scopes `openid profile email`. ID tokens are verified against the discovery JWKS with a nonce.
+- **Provider**: Better Auth `genericOAuth` plugin, provider id `logto`, OIDC discovery at `${LOGTO_ENDPOINT}/oidc/.well-known/openid-configuration`, PKCE, scopes `openid profile email identities offline_access`. ID tokens are verified against the discovery JWKS with a nonce.
 - **Callback URL**: `${BETTER_AUTH_URL}/api/auth/callback/logto`. Better Auth 1.7 routes generic OAuth providers through the core `/callback/:id` endpoint (older Better Auth versions used `/api/auth/oauth2/callback/:id`).
 - **Unified Entry Point**: When Logto is enabled, clicking **"Sign in"** (`#authNavBtn`) or the guest stage upsell while signed out—or navigating to `/login` without `?error=`—saves any active Studio URL draft to `sessionStorage` and triggers a direct full-page redirect to Logto's sign-in page (`method=email`, which offers Google, GitHub, Email, and Passkey together). Signed-in users clicking `#authNavBtn` still open `#accountDialog` (missions, API keys, logs), and `/login?error=...` or `#agentNavBtn` while signed out exposes the single `"Continue with FireTable"` retry button (`#firetableIdSignBtn` / `#loginFiretableIdBtn`). When Logto is disabled, the standard direct GitHub/Google buttons (`#githubSignBtn`, `#googleSignBtn`, `#loginGithubBtn`, `#loginGoogleBtn`) and local email/password form (`#emailAuthForm`) remain active for self-hosters. (`/api/sso/logto` also supports `method=github|google` with `direct_sign_in=social:*` if invoked directly.)
 - **Redirect vs popup**: All UI entry points default to full-page redirect (`display=redirect`) so they avoid popup blockers, COOP `window.opener` severing, and Safari ITP issues; `/login/complete` returns to `returnTo` and the Studio restores any saved URL draft. `/api/sso/logto?display=popup` and `BroadcastChannel` completion remain supported if explicitly requested.
@@ -50,7 +50,7 @@ When enabled, `window.__CONFIG__.providers.logto` is `true`. When disabled, the 
 
 ### Notes and limitations
 
-- **GitHub Star mission**: it reads the user's own GitHub access token from a locally linked `github` account. Signing in with GitHub through Logto does not create that local account. Users connect GitHub through the mission's "Connect GitHub" button, which still uses the direct `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` provider.
+- **GitHub Star mission**: reads the user's own GitHub access token first from a locally linked `github` account (self-hoster mode), or otherwise ephemerally from Logto's Account API (`GET /api/my-account/identities/github/access-token`) using the user's `identities`-scoped OIDC access token (decrypted on Logto from its AES-256-GCM Secret Vault and never persisted in Cinepull's database). Users who signed in before GitHub linking or before token storage was enabled receive an inline `Connect GitHub →` prompt redirecting through `/api/sso/logto?method=github`.
 - **Sign-out** ends the local Better Auth session only. The Logto SSO session stays active, so the next FireTable ID sign-in may complete without a password prompt.
 - **Discovery** runs when the auth instance starts. If Logto is unreachable at that moment, Better Auth tries discovery again on the next `logto` sign-in request.
 

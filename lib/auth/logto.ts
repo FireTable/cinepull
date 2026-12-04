@@ -6,7 +6,7 @@
  */
 
 export const LOGTO_PROVIDER_ID = "logto";
-export const LOGTO_SCOPES = ["openid", "profile", "email"] as const;
+export const LOGTO_SCOPES = ["openid", "profile", "email", "identities", "offline_access"] as const;
 export const FIRETABLE_AUTH_CHANNEL = "firetable-auth";
 export const LOGTO_START_PATH = "/api/sso/logto";
 export const LOGTO_COMPLETE_PATH = "/login/complete";

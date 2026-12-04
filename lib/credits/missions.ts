@@ -42,6 +42,182 @@ function parseRepoSlug(repoSlug: string): { owner: string; repo: string } {
   return { owner: parts[0], repo: parts[1] };
 }
 
+async function refreshLogtoUserAccessToken(
+  userId: string,
+  accountRowId: string,
+  refreshToken: string,
+): Promise<string | null> {
+  const cfg = getServerConfig();
+  if (!cfg.logto) return null;
+
+  const res = await fetch(`${cfg.logto.issuer}/token`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "refresh_token",
+      client_id: cfg.logto.appId,
+      client_secret: cfg.logto.appSecret,
+      refresh_token: refreshToken,
+    }).toString(),
+    signal: AbortSignal.timeout(8000),
+  }).catch(() => null);
+
+  if (!res || !res.ok) return null;
+
+  const tokenData = (await res.json().catch(() => null)) as {
+    access_token?: unknown;
+    refresh_token?: unknown;
+    expires_in?: unknown;
+  } | null;
+
+  const newAccessToken =
+    typeof tokenData?.access_token === "string" && tokenData.access_token.trim()
+      ? tokenData.access_token.trim()
+      : null;
+  if (!newAccessToken) return null;
+
+  const nextRefreshToken =
+    typeof tokenData?.refresh_token === "string" && tokenData.refresh_token.trim()
+      ? tokenData.refresh_token.trim()
+      : refreshToken;
+  const expiresSec =
+    typeof tokenData?.expires_in === "number" && Number.isFinite(tokenData.expires_in)
+      ? Math.max(60, tokenData.expires_in)
+      : 3600;
+
+  await getDb()
+    .update(account)
+    .set({
+      accessToken: newAccessToken,
+      refreshToken: nextRefreshToken,
+      accessTokenExpiresAt: new Date(Date.now() + expiresSec * 1000),
+      updatedAt: new Date(),
+    })
+    .where(and(eq(account.id, accountRowId), eq(account.userId, userId)));
+
+  return newAccessToken;
+}
+
+async function fetchLogtoGithubAccessToken(
+  endpoint: string,
+  logtoAccessToken: string,
+): Promise<{ status: number; accessToken: string | null }> {
+  let res: Response;
+  try {
+    res = await fetch(`${endpoint}/api/my-account/identities/github/access-token`, {
+      method: "GET",
+      headers: {
+        authorization: `Bearer ${logtoAccessToken}`,
+        accept: "application/json",
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch (err) {
+    throw new MediaEngineError(
+      "UPSTREAM_ERROR",
+      502,
+      err instanceof Error ? err.message : "Failed to fetch GitHub identity token from Logto",
+    );
+  }
+
+  if (!res.ok) {
+    return { status: res.status, accessToken: null };
+  }
+
+  const body = (await res.json().catch(() => null)) as { access_token?: unknown } | null;
+  const token =
+    typeof body?.access_token === "string" && body.access_token.trim()
+      ? body.access_token.trim()
+      : null;
+  return { status: 200, accessToken: token };
+}
+
+/**
+ * Resolves the user's GitHub OAuth access token in memory without persisting
+ * Logto Secret Vault tokens into Cinepull's database.
+ */
+async function resolveGithubAccessToken(userId: string): Promise<string> {
+  const db = getDb();
+  const cfg = getServerConfig();
+
+  const [githubAccount] = await db
+    .select()
+    .from(account)
+    .where(and(eq(account.userId, userId), eq(account.providerId, "github")))
+    .limit(1);
+
+  if (githubAccount?.accessToken) {
+    return githubAccount.accessToken;
+  }
+
+  if (cfg.logto) {
+    const [logtoAccount] = await db
+      .select()
+      .from(account)
+      .where(and(eq(account.userId, userId), eq(account.providerId, "logto")))
+      .limit(1);
+
+    if (logtoAccount) {
+      let currentAccessToken = logtoAccount.accessToken;
+      let refreshed = false;
+      const expiresAtMs = logtoAccount.accessTokenExpiresAt?.getTime() ?? null;
+      const needsRefresh =
+        !currentAccessToken || (expiresAtMs !== null && expiresAtMs < Date.now() + 30_000);
+
+      if (needsRefresh && logtoAccount.refreshToken) {
+        currentAccessToken = await refreshLogtoUserAccessToken(
+          userId,
+          logtoAccount.id,
+          logtoAccount.refreshToken,
+        );
+        refreshed = true;
+      }
+
+      if (currentAccessToken) {
+        let vaultRes = await fetchLogtoGithubAccessToken(cfg.logto.endpoint, currentAccessToken);
+        if (
+          (vaultRes.status === 401 || vaultRes.status === 403) &&
+          !refreshed &&
+          logtoAccount.refreshToken
+        ) {
+          const renewed = await refreshLogtoUserAccessToken(
+            userId,
+            logtoAccount.id,
+            logtoAccount.refreshToken,
+          );
+          if (renewed) {
+            vaultRes = await fetchLogtoGithubAccessToken(cfg.logto.endpoint, renewed);
+          }
+        }
+
+        if (vaultRes.status === 200 && vaultRes.accessToken) {
+          return vaultRes.accessToken;
+        }
+        if (vaultRes.status === 401 || vaultRes.status === 403) {
+          throw new MediaEngineError(
+            "LOGTO_REAUTH_REQUIRED",
+            401,
+            "Sign in with GitHub via FireTable to grant verification permission.",
+          );
+        }
+        if (vaultRes.status !== 404) {
+          throw new MediaEngineError(
+            "UPSTREAM_ERROR",
+            502,
+            `Logto Account API returned unexpected status ${vaultRes.status}`,
+          );
+        }
+      }
+    }
+  }
+
+  throw new MediaEngineError(
+    "GITHUB_NOT_LINKED",
+    400,
+    "Link your GitHub account before verifying star status",
+  );
+}
+
 export async function claimGithubStarMission(userId: string): Promise<GithubStarMissionResult> {
   const db = getDb();
   const cfg = getServerConfig();
@@ -66,19 +242,7 @@ export async function claimGithubStarMission(userId: string): Promise<GithubStar
     };
   }
 
-  const [githubAccount] = await db
-    .select()
-    .from(account)
-    .where(and(eq(account.userId, userId), eq(account.providerId, "github")))
-    .limit(1);
-
-  if (!githubAccount?.accessToken) {
-    throw new MediaEngineError(
-      "GITHUB_NOT_LINKED",
-      400,
-      "Link your GitHub account before verifying star status",
-    );
-  }
+  const githubAccessToken = await resolveGithubAccessToken(userId);
 
   const { owner, repo } = parseRepoSlug(cfg.githubStarRepo);
   const apiBase = cfg.githubApiBaseUrl.replace(/\/+$/, "");
@@ -89,17 +253,26 @@ export async function claimGithubStarMission(userId: string): Promise<GithubStar
     ghRes = await fetch(checkUrl, {
       method: "GET",
       headers: {
-        authorization: `Bearer ${githubAccount.accessToken}`,
+        authorization: `Bearer ${githubAccessToken}`,
         accept: "application/vnd.github+json",
         "user-agent": "Cinepull",
         "x-github-api-version": "2022-11-28",
       },
+      signal: AbortSignal.timeout(8000),
     });
   } catch (err) {
     throw new MediaEngineError(
       "UPSTREAM_ERROR",
       502,
       err instanceof Error ? err.message : "Failed to verify GitHub star status",
+    );
+  }
+
+  if (ghRes.status === 401) {
+    throw new MediaEngineError(
+      "LOGTO_REAUTH_REQUIRED",
+      401,
+      "GitHub token expired or unauthorized. Reconnect GitHub and try again.",
     );
   }
 

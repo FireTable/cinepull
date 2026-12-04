@@ -136,6 +136,7 @@ export function AccountDialog({
 
   const [missionBusy, setMissionBusy] = useState<"github" | "x" | null>(null);
   const [missionError, setMissionError] = useState<string | null>(null);
+  const [missionNeedsGithubLink, setMissionNeedsGithubLink] = useState(false);
 
   const [apiKeys, setApiKeys] = useState<MaskedApiKeyView[]>([]);
   const [keysLoading, setKeysLoading] = useState(false);
@@ -371,6 +372,7 @@ export function AccountDialog({
     setAuthError(null);
     setAuthNotice(null);
     setMissionError(null);
+    setMissionNeedsGithubLink(false);
     setKeyError(null);
     setCreatedKeySecret(null);
     keysLoadSeqRef.current += 1;
@@ -389,6 +391,12 @@ export function AccountDialog({
 
   const handleConnectGithub = async () => {
     setMissionError(null);
+    setMissionNeedsGithubLink(false);
+    if (hasLogto) {
+      onBeforeRedirect?.();
+      startLogtoSignIn("github", "/", "redirect");
+      return;
+    }
     if (!publicConfig.providers.github) {
       setMissionError(t("auth.oauthUnavailable"));
       return;
@@ -407,6 +415,7 @@ export function AccountDialog({
     if (missionInFlightRef.current || starCompleted) return;
     missionInFlightRef.current = true;
     setMissionError(null);
+    setMissionNeedsGithubLink(false);
     setMissionBusy("github");
     try {
       const res = await fetch("/api/missions/github-star", {
@@ -418,7 +427,11 @@ export function AccountDialog({
       };
       if (!res.ok) {
         if (body.error?.code === "GITHUB_NOT_LINKED") {
-          setMissionError(t("m1.notLinked"));
+          setMissionError(hasLogto ? t("m1.logtoReauth") : t("m1.notLinked"));
+          setMissionNeedsGithubLink(hasLogto || hasGithub);
+        } else if (body.error?.code === "LOGTO_REAUTH_REQUIRED") {
+          setMissionError(t("m1.logtoReauth"));
+          setMissionNeedsGithubLink(hasLogto);
         } else {
           setMissionError(body.error?.message || t("error.generic"));
         }
@@ -549,6 +562,9 @@ export function AccountDialog({
   const hasGithub = Boolean(publicConfig.providers?.github);
   const hasGoogle = Boolean(publicConfig.providers?.google);
   const hasAnyOauth = hasGithub || hasGoogle;
+  const showLegacyGithubRow = !hasLogto || githubLinked || hasGithub;
+  const showDialogEmail =
+    authenticated && Boolean(summary?.user?.email) && summary?.user?.name !== summary?.user?.email;
 
   return (
     <dialog
@@ -560,53 +576,64 @@ export function AccountDialog({
     >
       <div className="dialog-head">
         <div className="dialog-head-top">
-          <h2 id="accountTitle">{dialogTitle}</h2>
-          <button
-            id="closeDialogBtn"
-            className="nav-icon-btn"
-            type="button"
-            aria-label={t("modal.close")}
-            title={t("modal.close")}
-            onClick={() => {
-              if (dialogRef.current) {
-                void closeTopLayer(dialogRef.current);
-              }
-            }}
-          >
-            <CloseCrossIcon />
-            <span className="sr-only">{t("modal.close")}</span>
-          </button>
+          <div className="dialog-head-identity">
+            <h2 id="accountTitle">{dialogTitle}</h2>
+            {showDialogEmail ? <p className="dialog-email">{summary?.user?.email}</p> : null}
+          </div>
+          <div className="dialog-head-actions">
+            <button
+              id="signOutBtn"
+              className="nav-icon-btn"
+              type="button"
+              hidden={!authenticated}
+              aria-label={t("auth.signOut")}
+              title={t("auth.signOut")}
+              onClick={handleSignOut}
+            >
+              <SignOutIcon />
+              <span className="sr-only">{t("auth.signOut")}</span>
+            </button>
+            <button
+              id="closeDialogBtn"
+              className="nav-icon-btn"
+              type="button"
+              aria-label={t("modal.close")}
+              title={t("modal.close")}
+              onClick={() => {
+                if (dialogRef.current) {
+                  void closeTopLayer(dialogRef.current);
+                }
+              }}
+            >
+              <CloseCrossIcon />
+              <span className="sr-only">{t("modal.close")}</span>
+            </button>
+          </div>
         </div>
         {authenticated && summary ? (
           <div id="accountSub" className="entitlements-strip dialog-sub tabular">
             <div className="entitlement-cell">
-              <span className="entitlement-icon">
+              <span className="entitlement-value">{remainingLabel}</span>
+              <span className="entitlement-meta">
                 <CreditsBoltIcon />
-              </span>
-              <div className="entitlement-copy">
-                <span className="entitlement-value">{remainingLabel}</span>
                 <span className="entitlement-label">{creditsSubLabel}</span>
-              </div>
+              </span>
             </div>
             <div className="entitlement-cell">
-              <span className="entitlement-icon">
+              <span className="entitlement-value">{maxQualityLabel}</span>
+              <span className="entitlement-meta">
                 <QualityFrameIcon />
-              </span>
-              <div className="entitlement-copy">
-                <span className="entitlement-value">{maxQualityLabel}</span>
                 <span className="entitlement-label">{t("ent.maxQuality")}</span>
-              </div>
+              </span>
             </div>
             <div className="entitlement-cell">
-              <span className="entitlement-icon">
+              <span className="entitlement-value">{dailyQuotaLabel}</span>
+              <span className="entitlement-meta">
                 <DailyCycleIcon />
-              </span>
-              <div className="entitlement-copy">
-                <span className="entitlement-value">{dailyQuotaLabel}</span>
                 <span className="entitlement-label">
                   {t("ent.dailyPlan")} · {summary.maxConcurrency}× {t("ent.parallel")}
                 </span>
-              </div>
+              </span>
             </div>
           </div>
         ) : (
@@ -816,69 +843,75 @@ export function AccountDialog({
                 {t("tab.logs")}
               </button>
             </div>
-            <button
-              id="signOutBtn"
-              className="nav-icon-btn dialog-signout-btn"
-              type="button"
-              aria-label={t("auth.signOut")}
-              title={t("auth.signOut")}
-              onClick={handleSignOut}
-            >
-              <SignOutIcon />
-              <span className="sr-only">{t("auth.signOut")}</span>
-            </button>
           </div>
 
           <div id="panelMissions" className="tab-panel" hidden={activePanel !== "missions"}>
             {missionError ? (
-              <p className="inline-alert" role="alert">
-                {missionError}
-              </p>
+              missionNeedsGithubLink ? (
+                <div className="inline-alert inline-alert--actionable" role="alert">
+                  <span>{missionError}</span>
+                  <button
+                    type="button"
+                    className="inline-alert-cta"
+                    onClick={() => {
+                      void handleConnectGithub();
+                    }}
+                  >
+                    {t("m1.connectBtn")}
+                  </button>
+                </div>
+              ) : (
+                <p className="inline-alert" role="alert">
+                  {missionError}
+                </p>
+              )
             ) : null}
-            <div className="hairline-row mission-row">
-              <div className="mission-main">
-                <span className="mission-lead" aria-hidden="true">
-                  <GitHubMarkIcon />
-                </span>
-                <div className="mission-body">
-                  <div className="row-title">{t("m1.title")}</div>
-                  <div className="reward-metrics">
-                    {hasLogto ? (
-                      <span className="reward-item">
-                        <SparkStarIcon />
-                        <span>{t("m1.logtoDesc")}</span>
-                      </span>
-                    ) : (
-                      <>
+            {showLegacyGithubRow ? (
+              <div className="hairline-row mission-row">
+                <div className="mission-main">
+                  <span className="mission-lead" aria-hidden="true">
+                    <GitHubMarkIcon />
+                  </span>
+                  <div className="mission-body">
+                    <div className="row-title">{t("m1.title")}</div>
+                    <div className="reward-metrics">
+                      {hasLogto ? (
                         <span className="reward-item">
-                          <DailyCycleIcon />
-                          <span>8 {t("ent.perDay")}</span>
+                          <SparkStarIcon />
+                          <span>{t("m1.logtoDesc")}</span>
                         </span>
-                        <span className="reward-item">
-                          <QualityFrameIcon />
-                          <span>1080p</span>
-                        </span>
-                        <span className="reward-item">
-                          <ParallelLayersIcon />
-                          <span>API Key</span>
-                        </span>
-                      </>
-                    )}
+                      ) : (
+                        <>
+                          <span className="reward-item">
+                            <DailyCycleIcon />
+                            <span>8 {t("ent.perDay")}</span>
+                          </span>
+                          <span className="reward-item">
+                            <QualityFrameIcon />
+                            <span>1080p</span>
+                          </span>
+                          <span className="reward-item">
+                            <ParallelLayersIcon />
+                            <span>API Key</span>
+                          </span>
+                        </>
+                      )}
+                    </div>
                   </div>
                 </div>
+                {githubLinked ? (
+                  <button className="row-btn" type="button" data-done="true" disabled>
+                    {t("m1.status")}
+                  </button>
+                ) : hasGithub ? (
+                  <button className="row-btn" type="button" onClick={handleConnectGithub}>
+                    {t("m1.connectBtn")}
+                  </button>
+                ) : (
+                  <span className="row-status-muted">{t("m1.unavailable")}</span>
+                )}
               </div>
-              {githubLinked ? (
-                <button className="row-btn" type="button" data-done="true" disabled>
-                  {t("m1.status")}
-                </button>
-              ) : hasGithub ? (
-                <button className="row-btn" type="button" onClick={handleConnectGithub}>
-                  {t("m1.connectBtn")}
-                </button>
-              ) : (
-                <span className="row-status-muted">{t("m1.unavailable")}</span>
-              )}
-            </div>
+            ) : null}
             <div className="hairline-row mission-row">
               <div className="mission-main">
                 <span className="mission-lead" aria-hidden="true">
