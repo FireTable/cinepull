@@ -3,6 +3,9 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import {
+  CheckIcon,
+  CloseCrossIcon,
+  CopyIcon,
   CreditsBoltIcon,
   DailyCycleIcon,
   FireTableMark,
@@ -10,7 +13,9 @@ import {
   ParallelLayersIcon,
   PlatformGlyphIcon,
   QualityFrameIcon,
+  SignOutIcon,
   SparkStarIcon,
+  TrashIcon,
 } from "@/components/platform-icons";
 import { authClient } from "@/lib/auth/client";
 import { startLogtoSignIn, subscribeFiretableAuth } from "@/lib/auth/logto-popup";
@@ -558,16 +563,18 @@ export function AccountDialog({
           <h2 id="accountTitle">{dialogTitle}</h2>
           <button
             id="closeDialogBtn"
-            className="nav-link"
+            className="nav-icon-btn"
             type="button"
-            data-strong="true"
+            aria-label={t("modal.close")}
+            title={t("modal.close")}
             onClick={() => {
               if (dialogRef.current) {
                 void closeTopLayer(dialogRef.current);
               }
             }}
           >
-            {t("modal.close")}
+            <CloseCrossIcon />
+            <span className="sr-only">{t("modal.close")}</span>
           </button>
         </div>
         {authenticated && summary ? (
@@ -812,8 +819,16 @@ export function AccountDialog({
                 {t("tab.logs")}
               </button>
             </div>
-            <button id="signOutBtn" className="nav-link" type="button" onClick={handleSignOut}>
-              {t("auth.signOut")}
+            <button
+              id="signOutBtn"
+              className="nav-icon-btn dialog-signout-btn"
+              type="button"
+              aria-label={t("auth.signOut")}
+              title={t("auth.signOut")}
+              onClick={handleSignOut}
+            >
+              <SignOutIcon />
+              <span className="sr-only">{t("auth.signOut")}</span>
             </button>
           </div>
 
@@ -958,12 +973,18 @@ export function AccountDialog({
                 <div className="code-line">
                   <code id="createdApiKeyValue">{createdKeySecret}</code>
                   <button
-                    className="nav-link"
+                    className="stage-icon-btn"
                     type="button"
+                    aria-label={copiedId === "created-key" ? t("copied") : t("copy")}
+                    title={copiedId === "created-key" ? t("copied") : t("copy")}
+                    data-copied={copiedId === "created-key" ? "true" : undefined}
                     data-copy={createdKeySecret}
                     onClick={() => void handleCopy("created-key", createdKeySecret)}
                   >
-                    {copiedId === "created-key" ? t("copied") : t("copy")}
+                    {copiedId === "created-key" ? <CheckIcon /> : <CopyIcon />}
+                    <span className="sr-only">
+                      {copiedId === "created-key" ? t("copied") : t("copy")}
+                    </span>
                   </button>
                 </div>
               </div>
@@ -985,11 +1006,15 @@ export function AccountDialog({
                       </div>
                       <div className="key-actions">
                         <button
-                          className="row-btn"
+                          className="stage-icon-btn"
                           type="button"
+                          aria-label={t("keys.revoke")}
+                          title={t("keys.revoke")}
+                          data-danger="true"
                           onClick={() => void handleRevokeKey(k.id)}
                         >
-                          {t("keys.revoke")}
+                          <TrashIcon />
+                          <span className="sr-only">{t("keys.revoke")}</span>
                         </button>
                       </div>
                     </div>
@@ -1001,23 +1026,31 @@ export function AccountDialog({
             <div className="code-line">
               <code>MCP: {mcpUrl}</code>
               <button
-                className="nav-link"
+                className="stage-icon-btn"
                 type="button"
+                aria-label={copiedId === "mcp-url" ? t("copied") : t("copy")}
+                title={copiedId === "mcp-url" ? t("copied") : t("copy")}
+                data-copied={copiedId === "mcp-url" ? "true" : undefined}
                 data-copy={mcpUrl}
                 onClick={() => void handleCopy("mcp-url", mcpUrl)}
               >
-                {copiedId === "mcp-url" ? t("copied") : t("copy")}
+                {copiedId === "mcp-url" ? <CheckIcon /> : <CopyIcon />}
+                <span className="sr-only">{copiedId === "mcp-url" ? t("copied") : t("copy")}</span>
               </button>
             </div>
             <div className="code-line">
               <code>{curlCmd}</code>
               <button
-                className="nav-link"
+                className="stage-icon-btn"
                 type="button"
+                aria-label={copiedId === "curl-cmd" ? t("copied") : t("copy")}
+                title={copiedId === "curl-cmd" ? t("copied") : t("copy")}
+                data-copied={copiedId === "curl-cmd" ? "true" : undefined}
                 data-copy={curlCmd}
                 onClick={() => void handleCopy("curl-cmd", curlCmd)}
               >
-                {copiedId === "curl-cmd" ? t("copied") : t("copy")}
+                {copiedId === "curl-cmd" ? <CheckIcon /> : <CopyIcon />}
+                <span className="sr-only">{copiedId === "curl-cmd" ? t("copied") : t("copy")}</span>
               </button>
             </div>
           </div>

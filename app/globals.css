@@ -1284,6 +1284,13 @@ h1 {
   color: var(--success);
 }
 
+@media (hover: hover) {
+  .stage-icon-btn[data-danger="true"]:hover {
+    color: var(--danger);
+    background: var(--danger-bg);
+  }
+}
+
 .stage-icon-btn:focus-visible {
   outline: 1.5px solid var(--focus-outline);
   outline-offset: 2px;
@@ -1710,6 +1717,10 @@ dialog.account-dialog::backdrop {
   gap: 1rem;
   border-bottom: 1px solid var(--seam);
   margin-bottom: 1.25rem;
+}
+
+.dialog-signout-btn {
+  margin-bottom: 0.375rem;
 }
 
 .tab-group {
