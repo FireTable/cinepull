@@ -30,6 +30,7 @@ interface AccountDialogProps {
   onClose: () => void;
   onPanelChange: (panel: AccountPanel) => void;
   onRefreshSummary: () => Promise<AccountSummary | null>;
+  onBeforeRedirect?: () => void;
 }
 
 let supportsDisplayTransitionCache: boolean | undefined;
@@ -104,6 +105,7 @@ export function AccountDialog({
   onClose,
   onPanelChange,
   onRefreshSummary,
+  onBeforeRedirect,
 }: AccountDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const keysLoadSeqRef = useRef(0);
@@ -276,7 +278,8 @@ export function AccountDialog({
   const handleLogtoAuth = (method: "github" | "google" | "email") => {
     setAuthError(null);
     setAuthNotice(null);
-    startLogtoSignIn(method);
+    onBeforeRedirect?.();
+    startLogtoSignIn(method, undefined, "redirect");
   };
 
   const handleSocialAuth = async (provider: "github" | "google") => {

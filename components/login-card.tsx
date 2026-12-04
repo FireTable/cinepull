@@ -62,7 +62,7 @@ export function LoginCard({ segment, initialError }: LoginCardProps) {
   const handleLogto = (method: "github" | "google" | "email") => {
     setError(null);
     setNotice(null);
-    startLogtoSignIn(method, "/");
+    startLogtoSignIn(method, "/", "redirect");
   };
 
   const handleSocial = async (provider: "github" | "google") => {

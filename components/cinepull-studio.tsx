@@ -20,6 +20,11 @@ import {
 import { CommandBar } from "@/components/command-bar";
 import { LanguageMenu } from "@/components/language-menu";
 import { SilkCanvas } from "@/components/silk-canvas";
+import {
+  consumePendingSignInUrl,
+  savePendingSignInUrl,
+  startLogtoSignIn,
+} from "@/lib/auth/logto-popup";
 import type { AccountSummary, ActorLimitsView } from "@/lib/credits/quotas";
 import { type DistillResult, distillShareText } from "@/lib/distill";
 import {
@@ -412,8 +417,10 @@ export function CinepullStudio({
     void refreshSummary();
 
     const urlParam = params.get("url");
-    if (urlParam) {
-      const distilled = distillShareText(urlParam);
+    const pendingUrl = consumePendingSignInUrl();
+    const initialUrl = urlParam || pendingUrl;
+    if (initialUrl) {
+      const distilled = distillShareText(initialUrl);
       if (distilled) {
         updateInputValue(distilled.cleanUrl);
         setParsed(distilled);
@@ -1185,6 +1192,39 @@ export function CinepullStudio({
     void refreshSummary();
   };
 
+  const savePendingDraft = () => {
+    savePendingSignInUrl(inputValue.trim() || probe?.cleanUrl || "");
+  };
+
+  const handleAuthNavClick = async () => {
+    if (!publicConfig.providers?.logto || summary?.authenticated) {
+      openAccountModal("missions");
+      return;
+    }
+    if (summary === null) {
+      const fresh = await refreshSummary();
+      if (fresh?.authenticated) {
+        openAccountModal("missions");
+        return;
+      }
+    }
+    savePendingDraft();
+    startLogtoSignIn("email", `${window.location.pathname}${window.location.search}`, "redirect");
+  };
+
+  const handleStageErrorAction = () => {
+    if (
+      stageError?.action === "signin" &&
+      publicConfig.providers?.logto &&
+      !summary?.authenticated
+    ) {
+      savePendingDraft();
+      startLogtoSignIn("email", `${window.location.pathname}${window.location.search}`, "redirect");
+      return;
+    }
+    openAccountModal("missions");
+  };
+
   const currentOptions = probe ? probe.options[mode] : [];
   const selectedOption = currentOptions[selectedIdx] ?? currentOptions[0] ?? null;
 
@@ -1289,7 +1329,7 @@ export function CinepullStudio({
               data-authenticated={summary?.authenticated ? "true" : undefined}
               aria-label={authNavLabel}
               title={authNavLabel}
-              onClick={() => openAccountModal("missions")}
+              onClick={() => void handleAuthNavClick()}
             >
               <svg
                 viewBox="0 0 24 24"
@@ -1357,7 +1397,7 @@ export function CinepullStudio({
             onPullClick={() => void handlePullClick()}
             onCopyLink={() => void handleCopyLink()}
             onDeleteJob={() => void handleDeleteJob()}
-            onStageErrorAction={() => openAccountModal("missions")}
+            onStageErrorAction={handleStageErrorAction}
           />
         </main>
 
@@ -1392,6 +1432,7 @@ export function CinepullStudio({
         onClose={() => setDialogOpen(false)}
         onPanelChange={setDialogPanel}
         onRefreshSummary={refreshSummary}
+        onBeforeRedirect={savePendingDraft}
       />
     </>
   );

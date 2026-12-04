@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { buildLogtoAuthOptions, mapLogtoProfileToUser } from "@/lib/auth/config";
+import { consumePendingSignInUrl, savePendingSignInUrl } from "@/lib/auth/logto-popup";
 import {
   buildLogtoCompletePath,
   buildLogtoStartPath,
@@ -169,6 +170,27 @@ describe("Logto sign-in entry points", () => {
     expect(isFiretableAuthMessage({ type: "firetable-auth:complete", ok: "yes" })).toBe(false);
     expect(isFiretableAuthMessage({ type: "other", ok: true })).toBe(false);
     expect(isFiretableAuthMessage(null)).toBe(false);
+  });
+
+  it("saves and consumes pending sign-in draft URL safely", () => {
+    expect(consumePendingSignInUrl()).toBeNull();
+    const store = new Map<string, string>();
+    vi.stubGlobal("window", {
+      sessionStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => store.set(k, v),
+        removeItem: (k: string) => store.delete(k),
+      },
+    });
+    try {
+      savePendingSignInUrl("   ");
+      expect(consumePendingSignInUrl()).toBeNull();
+      savePendingSignInUrl("  https://youtu.be/dQw4w9WgXcQ  ");
+      expect(consumePendingSignInUrl()).toBe("https://youtu.be/dQw4w9WgXcQ");
+      expect(consumePendingSignInUrl()).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
