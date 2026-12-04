@@ -2,7 +2,16 @@
 
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
-import { FireTableMark } from "@/components/platform-icons";
+import {
+  CreditsBoltIcon,
+  DailyCycleIcon,
+  FireTableMark,
+  GitHubMarkIcon,
+  ParallelLayersIcon,
+  PlatformGlyphIcon,
+  QualityFrameIcon,
+  SparkStarIcon,
+} from "@/components/platform-icons";
 import { authClient } from "@/lib/auth/client";
 import { startLogtoSignIn, subscribeFiretableAuth } from "@/lib/auth/logto-popup";
 import type { AccountSummary } from "@/lib/credits/quotas";
@@ -367,6 +376,9 @@ export function AccountDialog({
       await authClient.signOut();
     } finally {
       await onRefreshSummary();
+      if (hasLogto && dialogRef.current) {
+        void closeTopLayer(dialogRef.current);
+      }
     }
   };
 
@@ -511,6 +523,17 @@ export function AccountDialog({
     dialogSub = t("auth.selfHostSub");
   }
 
+  const remainingLabel =
+    summary?.totalRemaining === null ? t("auth.unlimited") : `${summary?.totalRemaining ?? 0}`;
+  const creditsSubLabel =
+    summary && summary.bonusCredits > 0 && summary.dailyRemaining !== null
+      ? `${t("ent.credits")} (${summary.dailyRemaining}+${summary.bonusCredits})`
+      : t("ent.credits");
+  const dailyQuotaLabel =
+    summary?.dailyLimit === null
+      ? t("auth.unlimited")
+      : `${summary?.dailyLimit ?? 0} ${t("ent.perDay")}`;
+
   const githubLinked = Boolean(summary?.missions.githubStar.githubLinked);
   const starCompleted = Boolean(summary?.missions.githubStar.completed);
   const xCompleted = Boolean(summary?.missions.xFollow.completed);
@@ -531,25 +554,62 @@ export function AccountDialog({
       aria-labelledby="accountTitle"
     >
       <div className="dialog-head">
-        <div>
+        <div className="dialog-head-top">
           <h2 id="accountTitle">{dialogTitle}</h2>
+          <button
+            id="closeDialogBtn"
+            className="nav-link"
+            type="button"
+            data-strong="true"
+            onClick={() => {
+              if (dialogRef.current) {
+                void closeTopLayer(dialogRef.current);
+              }
+            }}
+          >
+            {t("modal.close")}
+          </button>
+        </div>
+        {authenticated && summary ? (
+          <div id="accountSub" className="entitlements-strip dialog-sub tabular">
+            <div className="entitlement-cell">
+              <span className="entitlement-icon" data-tone="apricot">
+                <CreditsBoltIcon />
+              </span>
+              <div className="entitlement-copy">
+                <span className="entitlement-value">{remainingLabel}</span>
+                <span className="entitlement-label">{creditsSubLabel}</span>
+              </div>
+            </div>
+            <div className="entitlement-cell">
+              <span
+                className="entitlement-icon"
+                data-tone={summary.maxQuality === "4k" ? "iris" : "neutral"}
+              >
+                <QualityFrameIcon />
+              </span>
+              <div className="entitlement-copy">
+                <span className="entitlement-value">{maxQualityLabel}</span>
+                <span className="entitlement-label">{t("ent.maxQuality")}</span>
+              </div>
+            </div>
+            <div className="entitlement-cell">
+              <span className="entitlement-icon" data-tone="success">
+                <DailyCycleIcon />
+              </span>
+              <div className="entitlement-copy">
+                <span className="entitlement-value">{dailyQuotaLabel}</span>
+                <span className="entitlement-label">
+                  {t("ent.dailyPlan")} · {summary.maxConcurrency}× {t("ent.parallel")}
+                </span>
+              </div>
+            </div>
+          </div>
+        ) : (
           <p id="accountSub" className="dialog-sub tabular">
             {dialogSub}
           </p>
-        </div>
-        <button
-          id="closeDialogBtn"
-          className="nav-link"
-          type="button"
-          data-strong="true"
-          onClick={() => {
-            if (dialogRef.current) {
-              void closeTopLayer(dialogRef.current);
-            }
-          }}
-        >
-          {t("modal.close")}
-        </button>
+        )}
       </div>
 
       <div className="dialog-body">
@@ -763,25 +823,72 @@ export function AccountDialog({
                 {missionError}
               </p>
             ) : null}
-            <div className="hairline-row">
-              <div>
-                <div className="row-title">{t("m1.title")}</div>
-                <div className="row-desc">{t("m1.desc")}</div>
+            <div className="hairline-row mission-row">
+              <div className="mission-main">
+                <span className="mission-lead" aria-hidden="true">
+                  <GitHubMarkIcon />
+                </span>
+                <div className="mission-body">
+                  <div className="row-title">{t("m1.title")}</div>
+                  <div className="reward-metrics">
+                    {hasLogto ? (
+                      <span className="reward-item" data-tone="neutral">
+                        <SparkStarIcon />
+                        <span>{t("m1.logtoDesc")}</span>
+                      </span>
+                    ) : (
+                      <>
+                        <span className="reward-item" data-tone="neutral">
+                          <DailyCycleIcon />
+                          <span>8 {t("ent.perDay")}</span>
+                        </span>
+                        <span className="reward-item" data-tone="iris">
+                          <QualityFrameIcon />
+                          <span>1080p</span>
+                        </span>
+                        <span className="reward-item" data-tone="neutral">
+                          <ParallelLayersIcon />
+                          <span>API Key</span>
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
               </div>
               {githubLinked ? (
                 <button className="row-btn" type="button" data-done="true" disabled>
                   {t("m1.status")}
                 </button>
-              ) : (
+              ) : hasGithub ? (
                 <button className="row-btn" type="button" onClick={handleConnectGithub}>
                   {t("m1.connectBtn")}
                 </button>
+              ) : (
+                <span className="row-status-muted">{t("m1.unavailable")}</span>
               )}
             </div>
-            <div className="hairline-row">
-              <div>
-                <div className="row-title">{t("m2.title")}</div>
-                <div className="row-desc">{t("m2.desc")}</div>
+            <div className="hairline-row mission-row">
+              <div className="mission-main">
+                <span className="mission-lead" data-tone="iris" aria-hidden="true">
+                  <SparkStarIcon />
+                </span>
+                <div className="mission-body">
+                  <div className="row-title">{t("m2.title")}</div>
+                  <div className="reward-metrics tabular">
+                    <span className="reward-item" data-tone="iris">
+                      <QualityFrameIcon />
+                      <span>{t("m2.rewardQuality")}</span>
+                    </span>
+                    <span className="reward-item" data-tone="apricot">
+                      <CreditsBoltIcon />
+                      <span>{t("m2.rewardBonus")}</span>
+                    </span>
+                    <span className="reward-item" data-tone="neutral">
+                      <DailyCycleIcon />
+                      <span>{t("m2.rewardDaily")}</span>
+                    </span>
+                  </div>
+                </div>
               </div>
               <button
                 id="starMissionBtn"
@@ -794,10 +901,20 @@ export function AccountDialog({
                 {starCompleted ? t("m2.done") : t("m2.btn")}
               </button>
             </div>
-            <div className="hairline-row">
-              <div>
-                <div className="row-title">{t("m3.title")}</div>
-                <div className="row-desc">{t("m3.desc")}</div>
+            <div className="hairline-row mission-row">
+              <div className="mission-main">
+                <span className="mission-lead" aria-hidden="true">
+                  <PlatformGlyphIcon glyph="x" />
+                </span>
+                <div className="mission-body">
+                  <div className="row-title">{t("m3.title")}</div>
+                  <div className="reward-metrics tabular">
+                    <span className="reward-item" data-tone="apricot">
+                      <CreditsBoltIcon />
+                      <span>{t("m3.rewardBonus")}</span>
+                    </span>
+                  </div>
+                </div>
               </div>
               <button
                 id="xMissionBtn"
