@@ -395,4 +395,58 @@ describe("job quality & formatId validation", () => {
       await rm(shimDir, { recursive: true, force: true });
     }
   });
+
+  it("estimates HLS variant sizes from bandwidth and duration and applies size-based credit pricing", async () => {
+    const srv = http.createServer((req, res) => {
+      const reqUrl = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (reqUrl.pathname === "/master.m3u8") {
+        res.writeHead(200, { "content-type": "application/vnd.apple.mpegurl" });
+        res.end(
+          [
+            "#EXTM3U",
+            "#EXT-X-STREAM-INF:BANDWIDTH=2400000,RESOLUTION=1920x1080",
+            "1080p.m3u8",
+            "#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=1280x720",
+            "720p.m3u8",
+          ].join("\n"),
+        );
+        return;
+      }
+      if (reqUrl.pathname === "/1080p.m3u8" || reqUrl.pathname === "/720p.m3u8") {
+        res.writeHead(200, { "content-type": "application/vnd.apple.mpegurl" });
+        res.end(["#EXTM3U", "#EXTINF:600.0,", "seg0.ts", "#EXT-X-ENDLIST"].join("\n"));
+        return;
+      }
+      if (reqUrl.pathname === "/seg0.ts") {
+        res.writeHead(200, { "content-type": "video/mp2t" });
+        res.end(Buffer.alloc(16));
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", () => resolve()));
+    const port = (srv.address() as AddressInfo).port;
+
+    try {
+      vi.stubEnv("NODE_ENV", "test");
+      vi.stubEnv("SSRF_TEST_ALLOW_ORIGINS", `http://127.0.0.1:${port}`);
+
+      const probed = await probeMedia({ url: `http://127.0.0.1:${port}/master.m3u8` });
+      // 1080p: 2,400,000 bps * 600s / 8 = 180,000,000 bytes (~171.7 MiB -> +1 surcharge -> 3 credits)
+      const opt1080 = probed.options.video.find((o) => o.id === "1080p_mp4");
+      const opt720 = probed.options.video.find((o) => o.id === "720p_mp4");
+      // 720p: 800,000 bps * 600s / 8 = 60,000,000 bytes (~57.2 MiB -> +0 surcharge -> 1 credit)
+      expect(opt1080?.sizeBytes).toBe(180_000_000);
+      expect(opt1080?.cost).toBe(3);
+      expect(opt720?.sizeBytes).toBe(60_000_000);
+      expect(opt720?.cost).toBe(1);
+      // Audio 600s: mp3 320k = 24 MB -> 1 credit
+      expect(probed.options.audio.find((o) => o.id === "mp3_320k")?.sizeBytes).toBe(24_000_000);
+      expect(probed.options.audio.find((o) => o.id === "mp3_320k")?.cost).toBe(1);
+    } finally {
+      vi.unstubAllEnvs();
+      srv.closeAllConnections?.();
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+    }
+  });
 });

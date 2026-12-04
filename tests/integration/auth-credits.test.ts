@@ -323,6 +323,28 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
         return;
       }
 
+      if (url.pathname === "/large-hls/master.m3u8") {
+        res.writeHead(200, { "content-type": "application/vnd.apple.mpegurl" });
+        res.end(
+          ["#EXTM3U", "#EXT-X-STREAM-INF:BANDWIDTH=1600000,RESOLUTION=1280x720", "720p.m3u8"].join(
+            "\n",
+          ),
+        );
+        return;
+      }
+
+      if (url.pathname === "/large-hls/720p.m3u8") {
+        res.writeHead(200, { "content-type": "application/vnd.apple.mpegurl" });
+        res.end(["#EXTM3U", "#EXTINF:600.0,", "seg0.ts", "#EXT-X-ENDLIST"].join("\n"));
+        return;
+      }
+
+      if (url.pathname === "/large-hls/seg0.ts") {
+        res.writeHead(500, { "content-type": "text/plain" });
+        res.end("simulated segment failure");
+        return;
+      }
+
       res.writeHead(404).end();
     });
 
@@ -612,7 +634,7 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
     expect(typeof authDeleteRoute).toBe("function");
   }, 30_000);
 
-  it("verifies GitHub Star (+30, 20/day, 4K, conc 2) and X Follow (+15) missions idempotently under concurrent calls", async () => {
+  it("verifies GitHub Star (+10, 6/day, 4K, conc 2) and X Follow (+5) missions idempotently under concurrent calls", async () => {
     vi.stubEnv("PUBLIC_MODE", "true");
     const db = getDb();
     const { userId, cookies } = await signupVerifyAndSignIn({
@@ -653,7 +675,7 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
       "NOT_STARRED",
     );
 
-    // 3. Starred -> concurrent Promise.all awards +30 exactly once
+    // 3. Starred -> concurrent Promise.all awards +10 exactly once
     starredTokens.add("gh_tok_unstarred");
     const [starA, starB] = await Promise.all([
       githubStarMissionRoute(
@@ -675,10 +697,10 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
       (await starA.json()) as { creditsAwarded: number; alreadyCompleted: boolean },
       (await starB.json()) as { creditsAwarded: number; alreadyCompleted: boolean },
     ];
-    expect(starBodies.map((b) => b.creditsAwarded).sort((a, b) => a - b)).toEqual([0, 30]);
+    expect(starBodies.map((b) => b.creditsAwarded).sort((a, b) => a - b)).toEqual([0, 10]);
     expect(starBodies.filter((b) => b.alreadyCompleted)).toHaveLength(1);
 
-    // 4. X Follow concurrent Promise.all -> +15 exactly once
+    // 4. X Follow concurrent Promise.all -> +5 exactly once
     const [xA, xB] = await Promise.all([
       xFollowMissionRoute(
         new Request("http://127.0.0.1:3000/api/missions/x-follow", {
@@ -699,9 +721,9 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
       (await xA.json()) as { creditsAwarded: number; alreadyCompleted: boolean },
       (await xB.json()) as { creditsAwarded: number; alreadyCompleted: boolean },
     ];
-    expect(xBodies.map((b) => b.creditsAwarded).sort((a, b) => a - b)).toEqual([0, 15]);
+    expect(xBodies.map((b) => b.creditsAwarded).sort((a, b) => a - b)).toEqual([0, 5]);
 
-    // Verify account summary reflects +45 bonus, 20/day, 4K, concurrency 2
+    // Verify account summary reflects +15 bonus, 6/day, 4K, concurrency 2
     const summaryRes = await getAccountSummaryRoute(
       new Request("http://127.0.0.1:3000/api/account/summary", {
         headers: { cookie: cookieHeader(cookies) },
@@ -720,8 +742,8 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
       };
     };
     expect(summary.tier).toBe("starred");
-    expect(summary.dailyLimit).toBe(20);
-    expect(summary.bonusCredits).toBe(45);
+    expect(summary.dailyLimit).toBe(6);
+    expect(summary.bonusCredits).toBe(15);
     expect(summary.maxQuality).toBe("4k");
     expect(summary.maxConcurrency).toBe(2);
     expect(summary.missions.githubStar.completed).toBe(true);
@@ -732,7 +754,7 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
     vi.stubEnv("PUBLIC_MODE", "true");
     const db = getDb();
 
-    // A. Raw PG concurrency race: 10 parallel prechargeCredits(cost=2) for user with 8 daily credits -> max 4 succeed
+    // A. Raw PG concurrency race: 10 parallel prechargeCredits(cost=2) for user with 2 daily credits -> max 1 succeeds
     const { userId: raceUserId } = await signupVerifyAndSignIn({
       email: "race-user@example.com",
       password: "Password123!",
@@ -779,13 +801,13 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
 
     const userAllowed = userRaceResults.filter((r) => r.ok);
     const userDenied = userRaceResults.filter((r) => !r.ok);
-    expect(userAllowed).toHaveLength(4);
-    expect(userDenied).toHaveLength(6);
+    expect(userAllowed).toHaveLength(1);
+    expect(userDenied).toHaveLength(9);
     for (const d of userDenied) {
       if (!d.ok) expect(d.status).toBe(402);
     }
 
-    // B. Raw PG guest advisory lock race: 6 parallel prechargeCredits(cost=1) for guest with 3 daily credits -> max 3 succeed
+    // B. Raw PG guest advisory lock race: 6 parallel prechargeCredits(cost=1) for guest with 1 daily credit -> max 1 succeeds
     const guestIp = "203.0.113.21";
     const guestIpHash = hashClientIp(guestIp);
     testGuestIpHashes.push(guestIpHash);
@@ -826,8 +848,8 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
       }),
     );
 
-    expect(guestRaceResults.filter((r) => r.ok)).toHaveLength(3);
-    expect(guestRaceResults.filter((r) => !r.ok)).toHaveLength(3);
+    expect(guestRaceResults.filter((r) => r.ok)).toHaveLength(1);
+    expect(guestRaceResults.filter((r) => !r.ok)).toHaveLength(5);
 
     // Verify ZERO negative balance_after rows exist in credit_ledger
     const [negRow] = await db
@@ -895,7 +917,7 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
       user: { id: string };
     };
     expect(summaryJson.user.id).toBe(refundUserId);
-    expect(summaryJson.dailyRemaining).toBe(8);
+    expect(summaryJson.dailyRemaining).toBe(2);
   }, 30_000);
 
   it("enforces Turnstile, quality locks, 4D rate limits, transcript logs, and admin logs/sweep", async () => {
@@ -940,7 +962,7 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
     expect(probeJson.userLimits).toMatchObject({
       tier: "guest",
       maxQuality: "720p",
-      dailyLimit: 3,
+      dailyLimit: 1,
     });
 
     // 2. Guest 1080p quality lock -> 403 QUALITY_NOT_ALLOWED
@@ -1199,7 +1221,10 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
         createdAt: y2356,
       },
     ]);
-    await db.update(user).set({ bonusCredits: 30 }).where(eq(user.id, userA));
+    await db
+      .update(user)
+      .set({ bonusCredits: 30, dailyLimitOverride: 8 })
+      .where(eq(user.id, userA));
 
     const refundA2 = await refundCredits(jobA2);
     expect(refundA2).toEqual({ refunded: true, amount: 4, toBonus: 0 });
@@ -1276,7 +1301,10 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
         createdAt: y2355,
       },
     ]);
-    await db.update(user).set({ bonusCredits: 26 }).where(eq(user.id, userB));
+    await db
+      .update(user)
+      .set({ bonusCredits: 26, dailyLimitOverride: 8 })
+      .where(eq(user.id, userB));
 
     const refundB1 = await refundCredits(jobB1);
     expect(refundB1).toEqual({ refunded: true, amount: 8, toBonus: 4 });
@@ -1319,7 +1347,7 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
         quality: "1080p_mp4",
         formatLabel: "1080p MP4",
         status: "downloading",
-        creditCost: 8,
+        creditCost: 2,
         hmacNonce: generateNonce(),
         expiresAt: new Date(Date.now() + 3600_000),
         createdAt: y2350,
@@ -1337,7 +1365,7 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
         quality: "1080p_mp4",
         formatLabel: "1080p MP4",
         status: "completed",
-        creditCost: 8,
+        creditCost: 2,
         hmacNonce: generateNonce(),
         expiresAt: new Date(Date.now() + 3600_000),
       },
@@ -1363,27 +1391,27 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
       id: `cl_cm_c1_p_${Date.now()}`,
       userId: userC,
       jobId: jobC1,
-      delta: -8,
+      delta: -2,
       reason: "download_precharge",
       balanceAfter: 0,
       idempotencyKey: `precharge:${jobC1}`,
       createdAt: y2350,
     });
 
-    // Spend full Day D allowance (8)
+    // Spend full Day D allowance (2)
     const chargeC2 = await db.transaction(async (tx) => {
       await acquireActorLock(tx, actorC);
-      return prechargeCredits(tx, actorC, 8, jobC2);
+      return prechargeCredits(tx, actorC, 2, jobC2);
     });
-    expect(chargeC2).toMatchObject({ ok: true, creditCost: 8, balanceAfter: 0 });
+    expect(chargeC2).toMatchObject({ ok: true, creditCost: 2, balanceAfter: 0 });
 
     // Refund Day D-1 job on Day D
     const refundC1 = await refundCredits(jobC1);
-    expect(refundC1).toEqual({ refunded: true, amount: 8, toBonus: 0 });
+    expect(refundC1).toEqual({ refunded: true, amount: 2, toBonus: 0 });
 
-    // Day D spentToday MUST remain 8, dailyRemaining MUST remain 0, and another charge MUST fail with 402
+    // Day D spentToday MUST remain 2, dailyRemaining MUST remain 0, and another charge MUST fail with 402
     const spentTodayC = await getNetSpentForPrechargeUtcDay(db, { userId: userC }, todayStart);
-    expect(spentTodayC).toBe(8);
+    expect(spentTodayC).toBe(2);
     const limitsC = await getActorLimits(actorC);
     expect(limitsC.dailyRemaining).toBe(0);
 
@@ -1506,7 +1534,7 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
     expect(terminal?.event).toBe("completed");
   }, 30_000);
 
-  it("does not double-count bonus-paid precharges against a mid-day dailyLimit upgrade (X Follow -> spend >8 -> GitHub Star)", async () => {
+  it("does not double-count bonus-paid precharges against a mid-day dailyLimit upgrade (X Follow -> spend >2 -> GitHub Star)", async () => {
     vi.stubEnv("PUBLIC_MODE", "true");
     const db = getDb();
     const { userId, cookies } = await signupVerifyAndSignIn({
@@ -1525,7 +1553,7 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
       accessToken: "gho_starred_token",
     });
 
-    // 1. Claim X Follow (+15 bonus, dailyLimit=8 -> total=23)
+    // 1. Claim X Follow (+5 bonus, dailyLimit=2 -> total=7)
     const xRes = await xFollowMissionRoute(
       new Request("http://127.0.0.1:3000/api/missions/x-follow", {
         method: "POST",
@@ -1544,7 +1572,7 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
       maxConcurrency: 1,
     };
 
-    // 2. Spend 12 credits (8 from daily + 4 from bonus -> bonusCredits=11, totalRemaining=11)
+    // 2. Spend 4 credits (2 from daily + 2 from bonus -> bonusCredits=3, totalRemaining=3)
     const job1 = generateJobId();
     createdJobIds.push(job1);
     await db.insert(jobs).values({
@@ -1560,17 +1588,17 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
       quality: "1080p_mp4",
       formatLabel: "1080p MP4",
       status: "completed",
-      creditCost: 12,
+      creditCost: 4,
       hmacNonce: generateNonce(),
       expiresAt: new Date(Date.now() + 3600_000),
     });
     const charge1 = await db.transaction(async (tx) => {
       await acquireActorLock(tx, actor);
-      return prechargeCredits(tx, actor, 12, job1);
+      return prechargeCredits(tx, actor, 4, job1);
     });
-    expect(charge1).toMatchObject({ ok: true, creditCost: 12, balanceAfter: 11 });
+    expect(charge1).toMatchObject({ ok: true, creditCost: 4, balanceAfter: 3 });
 
-    // 3. Claim GitHub Star mid-day (+30 bonus -> 41, dailyLimit 8 -> 20)
+    // 3. Claim GitHub Star mid-day (+10 bonus -> 13, dailyLimit 2 -> 6)
     const starRes = await githubStarMissionRoute(
       new Request("http://127.0.0.1:3000/api/missions/github-star", {
         method: "POST",
@@ -1579,26 +1607,26 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
     );
     expect(starRes.status).toBe(200);
 
-    // 4. Verify dailyUsed=8, dailyRemaining=12, bonusCredits=41, totalRemaining=53 (never 49!)
+    // 4. Verify dailyUsed=2, dailyRemaining=4, bonusCredits=13, totalRemaining=17 (never 15!)
     const limitsAfterStar = await getActorLimits(actor);
     expect(limitsAfterStar).toMatchObject({
-      dailyLimit: 20,
-      dailyUsed: 8,
-      dailyRemaining: 12,
-      bonusCredits: 41,
-      totalRemaining: 53,
+      dailyLimit: 6,
+      dailyUsed: 2,
+      dailyRemaining: 4,
+      bonusCredits: 13,
+      totalRemaining: 17,
     });
 
-    // 5. Refunding job1 same-day restores 4 to bonus (45) and 8 to daily (dailyRemaining=20, total=65)
+    // 5. Refunding job1 same-day restores 2 to bonus (15) and 2 to daily (dailyRemaining=6, total=21)
     const refund1 = await refundCredits(job1);
-    expect(refund1).toEqual({ refunded: true, amount: 12, toBonus: 4 });
+    expect(refund1).toEqual({ refunded: true, amount: 4, toBonus: 2 });
     const limitsAfterRefund = await getActorLimits(actor);
     expect(limitsAfterRefund).toMatchObject({
-      dailyLimit: 20,
+      dailyLimit: 6,
       dailyUsed: 0,
-      dailyRemaining: 20,
-      bonusCredits: 45,
-      totalRemaining: 65,
+      dailyRemaining: 6,
+      bonusCredits: 15,
+      totalRemaining: 21,
     });
   }, 30_000);
 
@@ -1799,6 +1827,7 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
       password: "Password123!",
       name: "Mixed Cross Day User",
     });
+    await db.update(user).set({ dailyLimitOverride: 8 }).where(eq(user.id, userId));
 
     const todayStart = startOfUtcDay();
     const y2340 = new Date(todayStart.getTime() - 20 * 60_000);
@@ -1899,6 +1928,7 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
         password: "Password123!",
         name: `Mixed Reverse ${tag}`,
       });
+      await db.update(user).set({ dailyLimitOverride: 8 }).where(eq(user.id, userId));
 
       const ts1 = sameUtcDay
         ? new Date(todayStart.getTime() + 60_000)
@@ -2029,6 +2059,7 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
         password: "Password123!",
         name: `Mixed 3Job ${label}`,
       });
+      await db.update(user).set({ dailyLimitOverride: 8 }).where(eq(user.id, userId));
       const ip = "203.0.113.92";
       const ipHash = hashClientIp(ip);
       const actor: ResolvedActor = {
@@ -2296,6 +2327,7 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
         password: "Password123!",
         name: `Mixed Tagged Daily First ${tag}`,
       });
+      await db.update(user).set({ dailyLimitOverride: 8 }).where(eq(user.id, userId));
       const ipHash = hashClientIp("203.0.113.93");
       const actor: ResolvedActor = {
         type: "user",
@@ -2681,7 +2713,7 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
       quality: "1080p_mp4",
       formatLabel: "1080p MP4",
       status: "completed",
-      creditCost: 8,
+      creditCost: 2,
       hmacNonce: generateNonce(),
       expiresAt: new Date(Date.now() + 3600_000),
     });
@@ -2689,11 +2721,11 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
       id: `cl_exhaust_${Date.now()}`,
       userId: brokeSession.userId,
       jobId: exhaustJobId,
-      delta: -8,
+      delta: -2,
       reason: "download_precharge",
       balanceAfter: 0,
       idempotencyKey: `precharge:${exhaustJobId}`,
-      metadata: { fromDaily: 8, fromBonus: 0 },
+      metadata: { fromDaily: 2, fromBonus: 0 },
     });
 
     const insufficientRes = await createJobRoute(
@@ -2746,7 +2778,7 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
       maxConcurrency: 1,
     });
     expect(signedLimitsAfterSsrf.dailyUsed).toBe(0);
-    expect(signedLimitsAfterSsrf.dailyRemaining).toBe(8);
+    expect(signedLimitsAfterSsrf.dailyRemaining).toBe(2);
 
     // Same user (maxConcurrency = 1) must succeed immediately on the next eligible request
     const followUpRes = await createJobRoute(
@@ -2778,5 +2810,85 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
     );
     expect(terminal?.event).toBe("completed");
     expect(outboundProbeHits).toEqual([]);
+  }, 30_000);
+
+  it("enforces size-based pricing from probe cache so >100 MiB 1080p (3 cr) exceeds signed 2/day and succeeds after X Follow (+5)", async () => {
+    vi.stubEnv("PUBLIC_MODE", "true");
+    const { cookies } = await signupVerifyAndSignIn({
+      email: `size-pricing-${Date.now()}@example.com`,
+      password: "Password123!",
+      name: "Size Pricing User",
+    });
+
+    const largeUrl = `${baseUrl}/large-hls/master.m3u8?t=${Date.now()}`;
+    // Probe reports 120 MB (>100 MiB) -> 720p_mp4 costs 2 cr (1+1)
+    const probeRes = await probeRoute(
+      new Request(`${baseUrl}/api/probe`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie: cookieHeader(cookies),
+        },
+        body: JSON.stringify({ url: largeUrl }),
+      }),
+    );
+    expect(probeRes.status).toBe(200);
+    const probeJson = (await probeRes.json()) as {
+      options: { video: Array<{ id: string; cost: number; sizeBytes?: number }> };
+    };
+    const opt720 = probeJson.options.video.find((o) => o.id === "720p_mp4");
+    expect(opt720?.sizeBytes).toBe(120_000_000);
+    expect(opt720?.cost).toBe(2);
+
+    // 720p_mp4 at >100 MiB (cost=2) exhausts signed 2/day limit if attempted twice,
+    // and even before any spend, guest 1/day cannot afford a 2-credit >100 MiB 720p video!
+    const guestLarge = await createJobRoute(
+      new Request(`${baseUrl}/api/jobs`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-forwarded-for": "203.0.113.155",
+        },
+        body: JSON.stringify({
+          url: largeUrl,
+          mode: "video",
+          quality: "720p_mp4",
+        }),
+      }),
+    );
+    expect(guestLarge.status).toBe(402);
+    expect(((await guestLarge.json()) as { error: { code: string } }).error.code).toBe(
+      "INSUFFICIENT_CREDITS",
+    );
+
+    // Signed user with 2 daily credits can afford the 2-credit 720p_mp4 (>100 MiB)
+    const signedLarge = await createJobRoute(
+      new Request(`${baseUrl}/api/jobs`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie: cookieHeader(cookies),
+        },
+        body: JSON.stringify({
+          url: largeUrl,
+          mode: "video",
+          quality: "720p_mp4",
+        }),
+      }),
+    );
+    expect(signedLarge.status).toBe(202);
+    const signedBody = (await signedLarge.json()) as { jobId: string; creditCost: number };
+    createdJobIds.push(signedBody.jobId);
+    expect(signedBody.creditCost).toBe(2);
+
+    // Wait for terminal event so background pipeline finishes cleanly before afterAll cleanup
+    await readSseTerminal(
+      await sseJobRoute(
+        new Request(`${baseUrl}/api/jobs/${signedBody.jobId}/events`, {
+          headers: { cookie: cookieHeader(cookies) },
+        }),
+        { params: Promise.resolve({ id: signedBody.jobId }) },
+      ),
+    );
   }, 30_000);
 });

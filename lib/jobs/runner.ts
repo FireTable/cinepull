@@ -10,15 +10,17 @@ import { downloadWithAria2 } from "@/lib/engine/aria2";
 import { downloadWithBilibili } from "@/lib/engine/bilibili";
 import { downloadWithDouyin } from "@/lib/engine/douyin";
 import { downloadWithFfmpeg, probeWithFfprobe } from "@/lib/engine/ffmpeg";
-import { probeMedia } from "@/lib/engine/probe";
+import { getCachedProbeResult, probeMedia } from "@/lib/engine/probe";
 import {
   formatLabelForQuality,
   MediaEngineError,
   normalizeQualityForMode,
+  resolveOptionSizeBytes,
   type EngineDownloadResult,
   type JobMode,
   type JobSource,
   type MediaProgressEvent,
+  type ProbeResult,
   type QualityTier,
 } from "@/lib/engine/types";
 import { downloadWithYtdlp } from "@/lib/engine/ytdlp";
@@ -149,8 +151,9 @@ async function runJobPipeline(params: {
   mode: "video" | "audio";
   source: JobSource;
   controller: AbortController;
+  initialProbe?: ProbeResult;
 }): Promise<void> {
-  const { job, actor, quality, formatId, mode, source, controller } = params;
+  const { job, actor, quality, formatId, mode, source, controller, initialProbe } = params;
   const db = getDb();
   const startedAt = Date.now();
   const storageMode = getServerConfig().deliveryMode;
@@ -267,7 +270,7 @@ async function runJobPipeline(params: {
       progressPct: 2,
     });
 
-    const probed = await probeMedia({ url: job.canonicalUrl });
+    const probed = initialProbe ?? (await probeMedia({ url: job.canonicalUrl }));
     if (controller.signal.aborted || (await isJobDeletedInDb(job.id))) {
       await cleanupJobArtifact(job);
       return;
@@ -647,7 +650,7 @@ export async function createAndRunJob(input: CreateJobInput): Promise<CreateJobO
 
   const pricingQuality: QualityTier =
     config.publicMode && customFormatId && input.mode === "video" ? "4k_mp4" : quality;
-  const nominalCost = computeCreditCost(input.mode, pricingQuality);
+  const baseCost = computeCreditCost(input.mode, pricingQuality);
   const queue = getJobQueue();
 
   let rateLimit: RateLimitHeadersInfo | null = null;
@@ -658,7 +661,7 @@ export async function createAndRunJob(input: CreateJobInput): Promise<CreateJobO
       jobId,
       mode: input.mode,
       quality: pricingQuality,
-      creditCost: nominalCost,
+      creditCost: baseCost,
       source,
       turnstileToken: input.turnstileToken,
       req: input.req,
@@ -672,7 +675,7 @@ export async function createAndRunJob(input: CreateJobInput): Promise<CreateJobO
       jobId,
       mode: input.mode,
       quality: pricingQuality,
-      creditCost: nominalCost,
+      creditCost: baseCost,
       source,
       turnstileToken: input.turnstileToken,
     });
@@ -737,10 +740,14 @@ export async function createAndRunJob(input: CreateJobInput): Promise<CreateJobO
       if (!isolated) return null;
 
       const sameActorReuse = isSameActorJob(actor, match.candidate);
-      const chargeCost = sameActorReuse ? 0 : nominalCost;
+      const dedupCost = computeCreditCost(input.mode, pricingQuality, isolated.fileSizeBytes);
+      const chargeCost = sameActorReuse ? 0 : dedupCost;
       if (sameActorReuse) {
         await refundLegacyPrechargeIfNeeded("IDEMPOTENT_CACHE_REUSE");
-      } else if (!alreadyChecked && quotaPolicy.checkCreditAndConcurrency) {
+      } else if (
+        quotaPolicy.checkCreditAndConcurrency &&
+        (!alreadyChecked || dedupCost > baseCost)
+      ) {
         await quotaPolicy.checkCreditAndConcurrency(actor, {
           jobId,
           mode: input.mode,
@@ -897,17 +904,32 @@ export async function createAndRunJob(input: CreateJobInput): Promise<CreateJobO
       }
     }
 
-    // Enforce credits and concurrency before performing any outbound SSRF fetch
+    const assertQueueCapacity = () => {
+      if (queue.size + queue.pending >= config.maxQueueDepth) {
+        const windowMs = config.rateLimitWindowMs;
+        throw new RateLimitError("Download queue is full; try again shortly", {
+          limit: config.maxQueueDepth,
+          remaining: 0,
+          resetEpochSeconds: Math.ceil((Date.now() + windowMs) / 1000),
+          retryAfterSeconds: Math.max(1, Math.ceil(windowMs / 1000)),
+        });
+      }
+    };
+
+    // Enforce base credits, concurrency, and queue capacity before performing any outbound SSRF fetch
     let checkedCreditAndConc = false;
     if (quotaPolicy.checkCreditAndConcurrency) {
       await quotaPolicy.checkCreditAndConcurrency(actor, {
         jobId,
         mode: input.mode,
         quality: pricingQuality,
-        creditCost: nominalCost,
+        creditCost: baseCost,
         ...(rawDedupMatch ? { skipConcurrency: true } : {}),
       });
       checkedCreditAndConc = true;
+    }
+    if (!rawDedupMatch) {
+      assertQueueCapacity();
     }
 
     const safe = await assertSafeUrl(distilled.cleanUrl);
@@ -959,24 +981,42 @@ export async function createAndRunJob(input: CreateJobInput): Promise<CreateJobO
       return dedupResult;
     }
 
-    if (!checkedCreditAndConc && quotaPolicy.checkCreditAndConcurrency) {
+    let nominalCost = baseCost;
+    let initialProbe: ProbeResult | undefined;
+    if (config.publicMode && actor.roleId !== "admin") {
+      let probedForPricing =
+        getCachedProbeResult(canonicalUrl) ?? getCachedProbeResult(distilled.cleanUrl);
+      if (!probedForPricing) {
+        try {
+          probedForPricing = await probeMedia({ url: canonicalUrl });
+          initialProbe = probedForPricing;
+        } catch (probeErr) {
+          if (probeErr instanceof SsrfBlockedError) {
+            throw probeErr;
+          }
+          // Fall back to baseCost so upstream failures still run through job pipeline & refund cleanly
+        }
+      }
+      if (probedForPricing) {
+        const sizeBytes = resolveOptionSizeBytes(probedForPricing, input.mode, pricingQuality);
+        nominalCost = computeCreditCost(input.mode, pricingQuality, sizeBytes);
+      }
+    }
+
+    if (
+      quotaPolicy.checkCreditAndConcurrency &&
+      (!checkedCreditAndConc || nominalCost > baseCost)
+    ) {
       await quotaPolicy.checkCreditAndConcurrency(actor, {
         jobId,
         mode: input.mode,
         quality: pricingQuality,
         creditCost: nominalCost,
+        ...(checkedCreditAndConc ? { skipConcurrency: true } : {}),
       });
     }
 
-    if (queue.size + queue.pending >= config.maxQueueDepth) {
-      const windowMs = config.rateLimitWindowMs;
-      throw new RateLimitError("Download queue is full; try again shortly", {
-        limit: config.maxQueueDepth,
-        remaining: 0,
-        resetEpochSeconds: Math.ceil((Date.now() + windowMs) / 1000),
-        retryAfterSeconds: Math.max(1, Math.ceil(windowMs / 1000)),
-      });
-    }
+    assertQueueCapacity();
 
     const initialCost =
       legacyPrechargedCost ?? (!config.publicMode || actor.roleId === "admin" ? 0 : nominalCost);
@@ -1081,6 +1121,7 @@ export async function createAndRunJob(input: CreateJobInput): Promise<CreateJobO
           mode: input.mode as "video" | "audio",
           source,
           controller,
+          initialProbe,
         });
       })
       .catch(() => {});

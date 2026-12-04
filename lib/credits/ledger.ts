@@ -8,9 +8,9 @@ import { creditLedger, userMissions } from "@/lib/credits/schema";
 import type { DbTransaction, ResolvedActor } from "@/lib/jobs/quota-hook";
 import { jobs } from "@/lib/jobs/schema";
 
-export const GUEST_DAILY_LIMIT = 3;
-export const SIGNED_DAILY_LIMIT = 8;
-export const STARRED_DAILY_LIMIT = 20;
+export const GUEST_DAILY_LIMIT = 1;
+export const SIGNED_DAILY_LIMIT = 2;
+export const STARRED_DAILY_LIMIT = 6;
 
 export const ACTIVE_JOB_STATUSES = [
   "queued",

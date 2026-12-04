@@ -6,6 +6,7 @@ import { parseContentRangeHeader } from "@/lib/engine/bilibili";
 import { probeWithFfprobe } from "@/lib/engine/ffmpeg";
 import { fetchSsrfSafe, readResponseTextBounded } from "@/lib/engine/http";
 import {
+  buildAudioOptions,
   cleanTitleFromHashtags,
   computeCreditCost,
   type EngineDownloadResult,
@@ -486,7 +487,7 @@ export async function probeDouyinMobile(input: {
       id: "4k_mp4",
       name: "4K MP4",
       ext: "mp4",
-      cost: computeCreditCost("video", "4k_mp4"),
+      cost: computeCreditCost("video", "4k_mp4", sizeBytes),
       sizeBytes,
       size: formattedSize,
       height: 2160,
@@ -497,7 +498,7 @@ export async function probeDouyinMobile(input: {
       id: "1080p_mp4",
       name: "1080p MP4",
       ext: "mp4",
-      cost: computeCreditCost("video", "1080p_mp4"),
+      cost: computeCreditCost("video", "1080p_mp4", sizeBytes),
       sizeBytes,
       size: formattedSize,
       height: 1080,
@@ -507,7 +508,7 @@ export async function probeDouyinMobile(input: {
     id: "720p_mp4",
     name: "720p MP4",
     ext: "mp4",
-    cost: computeCreditCost("video", "720p_mp4"),
+    cost: computeCreditCost("video", "720p_mp4", sizeBytes),
     sizeBytes,
     size: formattedSize,
     height: Math.min(effectiveShortEdge, 720),
@@ -530,22 +531,7 @@ export async function probeDouyinMobile(input: {
     resolutionLabel: info.width && info.height ? `${info.width}×${info.height}` : null,
     options: {
       video: videoOptions,
-      audio: [
-        {
-          id: "m4a",
-          name: "M4A",
-          ext: "m4a",
-          cost: computeCreditCost("audio", "m4a"),
-          size: "—",
-        },
-        {
-          id: "mp3_320k",
-          name: "MP3 320k",
-          ext: "mp3",
-          cost: computeCreditCost("audio", "mp3_320k"),
-          size: "—",
-        },
-      ],
+      audio: buildAudioOptions(info.durationSec),
       text: [],
     },
     engineHint: "douyin",

@@ -37,7 +37,7 @@ export async function GET(req: Request): Promise<Response> {
         name: "cinepull_download",
         description:
           "Create or reuse a deduplicated video/audio job and return an absolute HMAC-signed downloadUrl.",
-        creditCost: "1-4 (0 in self-host mode)",
+        creditCost: "1-8 (size-tiered; 0 in self-host mode)",
       },
       {
         name: "cinepull_transcript",

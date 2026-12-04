@@ -171,7 +171,7 @@ export function ActiveStage({
       ? t("cta.saved")
       : `${t("cta.save")} ${selectedOption?.name ?? ""} · ${doneSizeLabel || selectedOption?.size || "—"}`;
   } else if (selectedOption) {
-    ctaLeftText = `${t("cta.download")} ${selectedOption.name}`;
+    ctaLeftText = `${t("cta.download")} ${selectedOption.name} · ${selectedOption.cost} ${t("cr")}`;
   }
 
   const expiryDisplay = copiedNotice
@@ -355,7 +355,7 @@ export function ActiveStage({
                         <span>{opt.name}</span>
                         {locked ? <LockIcon /> : null}
                       </span>
-                      <span className="tabular">
+                      <span className="q-meta tabular">
                         {opt.size || "—"} · {locked ? lockHint : `${opt.cost} ${t("creditsUnit")}`}
                       </span>
                     </button>

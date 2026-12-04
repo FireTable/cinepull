@@ -131,6 +131,8 @@ export async function GET(req: Request): Promise<Response> {
       "/api/jobs": {
         post: {
           summary: "Create a video or audio download job",
+          description:
+            "Size-tiered credits (PUBLIC_MODE=true): base 1 (audio/720p), 2 (1080p), 4 (4K) plus file-size surcharge (+0 < 100 MB, +1 for 100-500 MB, +2 for 500 MB-1.5 GB, +4 > 1.5 GB).",
           security: cfg.publicMode ? [{ bearerAuth: [] }, { cookieAuth: [] }] : [],
           requestBody: {
             required: true,
@@ -220,7 +222,8 @@ export async function GET(req: Request): Promise<Response> {
       },
       "/api/account/summary": {
         get: {
-          summary: "Get current actor tier, quotas, bonus credits, missions, and recent logs",
+          summary:
+            "Get current actor tier (Guest 1/day, Signed in 2/day, Starred 6/day), quotas, bonus credits, missions, and recent logs",
           responses: {
             "200": { description: "Account summary payload" },
           },
@@ -273,7 +276,7 @@ export async function GET(req: Request): Promise<Response> {
       },
       "/api/missions/github-star": {
         post: {
-          summary: "Verify GitHub Star mission (+30 bonus credits, 20/day, 4K unlock)",
+          summary: "Verify GitHub Star mission (+10 bonus credits, 6/day, 4K unlock)",
           security: [{ cookieAuth: [] }],
           responses: {
             "200": { description: "Mission verification result" },
@@ -284,7 +287,7 @@ export async function GET(req: Request): Promise<Response> {
       },
       "/api/missions/x-follow": {
         post: {
-          summary: "Claim one-time Follow X mission (+15 bonus credits)",
+          summary: `Claim one-time Follow X mission (@${cfg.xHandle}, +5 bonus credits)`,
           security: [{ cookieAuth: [] }],
           responses: {
             "200": { description: "Mission claim result" },

@@ -4,9 +4,16 @@ import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { assertQualityAllowedForActor, isQualityAllowedForTier } from "@/lib/credits/quotas";
-import { computePrechargeSplit, computeRefundSplit } from "@/lib/credits/ledger";
+import {
+  computePrechargeSplit,
+  computeRefundSplit,
+  GUEST_DAILY_LIMIT,
+  SIGNED_DAILY_LIMIT,
+  STARRED_DAILY_LIMIT,
+} from "@/lib/credits/ledger";
+import { GITHUB_STAR_BONUS, X_FOLLOW_BONUS } from "@/lib/credits/missions";
 import { sendVerificationEmail } from "@/lib/email/send-verification";
-import { computeCreditCost } from "@/lib/engine/types";
+import { buildAudioOptions, computeCreditCost } from "@/lib/engine/types";
 import { getPublicClientConfig, getServerConfig } from "@/lib/env";
 import { extractClientIp, type ResolvedActor } from "@/lib/jobs/quota-hook";
 import {
@@ -89,7 +96,17 @@ describe("M3 credits, quotas, rate-limiter, turnstile & email unit tests", () =>
     capturedTurnstileBodies.length = 0;
   });
 
-  it("computes exact credit costs and enforces tier quality locks", () => {
+  it("computes exact credit costs (including size tiers), tight limits, and enforces tier quality locks", () => {
+    expect(GUEST_DAILY_LIMIT).toBe(1);
+    expect(SIGNED_DAILY_LIMIT).toBe(2);
+    expect(STARRED_DAILY_LIMIT).toBe(6);
+    expect(GITHUB_STAR_BONUS).toBe(10);
+    expect(X_FOLLOW_BONUS).toBe(5);
+
+    const MIB = 1024 * 1024;
+    const GIB = 1024 * MIB;
+
+    // Base / <= 100 MiB / unknown size costs
     expect(computeCreditCost("video", "4k_mp4")).toBe(4);
     expect(computeCreditCost("video", "1080p_mp4")).toBe(2);
     expect(computeCreditCost("video", "720p_mp4")).toBe(1);
@@ -97,6 +114,38 @@ describe("M3 credits, quotas, rate-limiter, turnstile & email unit tests", () =>
     expect(computeCreditCost("audio", "mp3_320k")).toBe(1);
     expect(computeCreditCost("text", "markdown")).toBe(0);
     expect(computeCreditCost("text", "srt")).toBe(0);
+
+    // Size-tiered pricing boundaries
+    expect(computeCreditCost("video", "720p_mp4", 100 * MIB)).toBe(1);
+    expect(computeCreditCost("video", "720p_mp4", 100 * MIB + 1)).toBe(2);
+    expect(computeCreditCost("video", "720p_mp4", 500 * MIB)).toBe(2);
+    expect(computeCreditCost("video", "720p_mp4", 500 * MIB + 1)).toBe(3);
+    expect(computeCreditCost("video", "720p_mp4", 1.5 * GIB)).toBe(3);
+    expect(computeCreditCost("video", "720p_mp4", 1.5 * GIB + 1)).toBe(5);
+
+    expect(computeCreditCost("video", "1080p_mp4", 100 * MIB)).toBe(2);
+    expect(computeCreditCost("video", "1080p_mp4", 100 * MIB + 1)).toBe(3);
+    expect(computeCreditCost("video", "1080p_mp4", 500 * MIB + 1)).toBe(4);
+    expect(computeCreditCost("video", "1080p_mp4", 1.5 * GIB + 1)).toBe(6);
+
+    expect(computeCreditCost("video", "4k_mp4", 100 * MIB)).toBe(4);
+    expect(computeCreditCost("video", "4k_mp4", 100 * MIB + 1)).toBe(5);
+    expect(computeCreditCost("video", "4k_mp4", 500 * MIB + 1)).toBe(6);
+    expect(computeCreditCost("video", "4k_mp4", 1.5 * GIB + 1)).toBe(8);
+
+    expect(computeCreditCost("audio", "m4a", 100 * MIB)).toBe(1);
+    expect(computeCreditCost("audio", "m4a", 100 * MIB + 1)).toBe(2);
+    expect(computeCreditCost("text", "markdown", 2 * GIB)).toBe(0);
+
+    // Audio options estimate size from duration and price >100 MiB at 2 credits
+    const shortAudio = buildAudioOptions(60);
+    expect(shortAudio.map((o) => ({ id: o.id, cost: o.cost }))).toEqual([
+      { id: "m4a", cost: 1 },
+      { id: "mp3_320k", cost: 1 },
+    ]);
+    const longPodcast = buildAudioOptions(3600); // 320 kbps * 3600s / 8 = 144 MB (> 100 MiB)
+    expect(longPodcast.find((o) => o.id === "m4a")?.cost).toBe(1);
+    expect(longPodcast.find((o) => o.id === "mp3_320k")?.cost).toBe(2);
 
     expect(isQualityAllowedForTier("720p_mp4", "720p")).toBe(true);
     expect(isQualityAllowedForTier("1080p_mp4", "720p")).toBe(false);
@@ -474,6 +523,7 @@ describe("M3 credits, quotas, rate-limiter, turnstile & email unit tests", () =>
     const serialized = JSON.stringify(pub);
     expect(pub.turnstileSiteKey).toBe("ts_public_site_key");
     expect(pub.providers).toEqual({ github: true, google: true });
+    expect(pub.xHandle).toBe("FireTablePlus");
     expect(serialized).not.toContain("ts_private_secret_value");
     expect(serialized).not.toContain("re_private_secret_value");
     expect(serialized).not.toContain("ba_private_secret_value");

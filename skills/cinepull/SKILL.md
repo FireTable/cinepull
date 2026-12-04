@@ -71,8 +71,8 @@ curl -sS -X POST "${CINEPULL_URL:-http://localhost:3000}/api/probe" \
 
 ## Credit Tiers & Error Codes
 
-- **Credits (`PUBLIC_MODE=true`)**: `markdown`/`srt` = `0`, `m4a`/`mp3_320k`/`720p_mp4` = `1`, `1080p_mp4` = `2`, `4k_mp4` = `4`.
-- **Tiers**: Signed-in (`8/day`, up to `1080p`), GitHub Star mission (`+30` bonus, `20/day`, `4k_mp4` unlocked, concurrency `2`), Follow X mission (`+15` bonus).
+- **Credits (`PUBLIC_MODE=true`)**: `markdown`/`srt` = `0`; downloads start at `m4a`/`mp3_320k`/`720p_mp4` = `1`, `1080p_mp4` = `2`, `4k_mp4` = `4`, plus size surcharge (`+0` < `100 MB`, `+1` for `100–500 MB`, `+2` for `500 MB–1.5 GB`, `+4` > `1.5 GB`).
+- **Tiers**: Guest (`1/day`, up to `720p`), Signed-in (`2/day`, up to `1080p`), GitHub Star mission (`+10` bonus, `6/day`, `4k_mp4` unlocked, concurrency `2`), Follow X mission (`@FireTablePlus`, `+5` bonus).
 - **Common Error Codes**:
   - `SSRF_BLOCKED`: Target URL resolved to a private/loopback/metadata IP.
   - `INSUFFICIENT_CREDITS`: Daily + bonus credits exhausted.

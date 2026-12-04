@@ -154,7 +154,7 @@ export function getServerConfig(): ServerConfig {
     accelRedirectPrefix: nonEmpty(process.env.ACCEL_REDIRECT_PREFIX),
     githubStarRepo: nonEmpty(process.env.GITHUB_STAR_REPO) ?? "FireTable/cinepull",
     githubApiBaseUrl: nonEmpty(process.env.GITHUB_API_BASE_URL) ?? "https://api.github.com",
-    xHandle: nonEmpty(process.env.X_HANDLE) ?? "FireTable",
+    xHandle: nonEmpty(process.env.X_HANDLE) ?? "FireTablePlus",
     databaseUrl,
     betterAuthSecret,
     betterAuthUrl: nonEmpty(process.env.BETTER_AUTH_URL) ?? "http://localhost:3000",

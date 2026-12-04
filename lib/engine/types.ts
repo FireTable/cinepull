@@ -139,26 +139,110 @@ export class MediaEngineError extends Error {
   }
 }
 
-export function computeCreditCost(mode: JobMode, quality: string): number {
+const MIB = 1024 * 1024;
+const GIB = 1024 * MIB;
+
+/** Compute additive size surcharge from estimated byte size (0 when unknown). */
+export function sizeSurchargeForBytes(mode: JobMode, sizeBytes?: number | null): number {
+  if (typeof sizeBytes !== "number" || !Number.isFinite(sizeBytes) || sizeBytes <= 0) {
+    return 0;
+  }
+  if (mode === "audio") {
+    return sizeBytes > 100 * MIB ? 1 : 0;
+  }
+  if (mode === "video") {
+    if (sizeBytes > 1.5 * GIB) return 4;
+    if (sizeBytes > 500 * MIB) return 2;
+    if (sizeBytes > 100 * MIB) return 1;
+  }
+  return 0;
+}
+
+export function computeCreditCost(
+  mode: JobMode,
+  quality: string,
+  sizeBytes?: number | null,
+): number {
   if (mode === "text" || quality === "markdown" || quality === "srt") {
     return 0;
   }
   if (mode === "audio" || quality === "m4a" || quality === "mp3_320k") {
-    return 1;
+    return 1 + sizeSurchargeForBytes("audio", sizeBytes);
   }
+  const surcharge = sizeSurchargeForBytes("video", sizeBytes);
   switch (quality) {
     case "4k_mp4":
     case "4k":
     case "2160p":
-      return 4;
+      return 4 + surcharge;
     case "1080p_mp4":
     case "1080p":
-      return 2;
+      return 2 + surcharge;
     case "720p_mp4":
     case "720p":
     default:
-      return 1;
+      return 1 + surcharge;
   }
+}
+
+/** Build standard audio FormatOptions with bitrate-based size estimates when duration is known. */
+export function buildAudioOptions(
+  durationSec?: number | null,
+  m4aBytesOverride?: number | null,
+): FormatOption[] {
+  const validDuration =
+    typeof durationSec === "number" && Number.isFinite(durationSec) && durationSec > 0
+      ? durationSec
+      : null;
+  const m4aBytes =
+    typeof m4aBytesOverride === "number" &&
+    Number.isFinite(m4aBytesOverride) &&
+    m4aBytesOverride > 0
+      ? Math.round(m4aBytesOverride)
+      : validDuration
+        ? Math.round((128_000 * validDuration) / 8)
+        : undefined;
+  const mp3Bytes = validDuration
+    ? Math.round((320_000 * validDuration) / 8)
+    : typeof m4aBytesOverride === "number" &&
+        Number.isFinite(m4aBytesOverride) &&
+        m4aBytesOverride > 0
+      ? Math.round(m4aBytesOverride)
+      : undefined;
+
+  return [
+    {
+      id: "m4a",
+      name: "M4A",
+      ext: "m4a",
+      cost: computeCreditCost("audio", "m4a", m4aBytes),
+      ...(m4aBytes ? { sizeBytes: m4aBytes } : {}),
+      size: formatBytes(m4aBytes),
+    },
+    {
+      id: "mp3_320k",
+      name: "MP3 320k",
+      ext: "mp3",
+      cost: computeCreditCost("audio", "mp3_320k", mp3Bytes),
+      ...(mp3Bytes ? { sizeBytes: mp3Bytes } : {}),
+      size: formatBytes(mp3Bytes),
+    },
+  ];
+}
+
+/** Look up estimated byte size for a normalized mode + quality tier from a ProbeResult. */
+export function resolveOptionSizeBytes(
+  probed: ProbeResult,
+  mode: JobMode,
+  quality: QualityTier,
+): number | undefined {
+  const opts = probed.options[mode];
+  if (!Array.isArray(opts) || opts.length === 0) return undefined;
+  const exact = opts.find((o) => o.id === quality);
+  if (typeof exact?.sizeBytes === "number" && exact.sizeBytes > 0) {
+    return exact.sizeBytes;
+  }
+  return undefined;
 }
 
 export function formatBytes(bytes?: number | null): string {

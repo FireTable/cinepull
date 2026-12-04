@@ -110,6 +110,29 @@ function formatLogRetention(
   return expired ? t("stage.expired") : label;
 }
 
+function renderXMissionTitle(title: string, xHandle: string, xProfileUrl: string) {
+  const match = /@FireTable(?:Plus)?/i.exec(title);
+  const handleLink = (
+    <a className="row-link" href={xProfileUrl} target="_blank" rel="noopener noreferrer">
+      @{xHandle}
+    </a>
+  );
+  if (!match || match.index === undefined) {
+    return (
+      <>
+        {title} {handleLink}
+      </>
+    );
+  }
+  return (
+    <>
+      {title.slice(0, match.index)}
+      {handleLink}
+      {title.slice(match.index + match[0].length)}
+    </>
+  );
+}
+
 export function AccountDialog({
   open,
   activePanel,
@@ -136,7 +159,9 @@ export function AccountDialog({
 
   const [missionBusy, setMissionBusy] = useState<"github" | "x" | null>(null);
   const [missionError, setMissionError] = useState<string | null>(null);
-  const [missionNeedsGithubLink, setMissionNeedsGithubLink] = useState(false);
+  const [missionErrorAction, setMissionErrorAction] = useState<
+    "github_link" | "logto_reauth" | null
+  >(null);
 
   const [apiKeys, setApiKeys] = useState<MaskedApiKeyView[]>([]);
   const [keysLoading, setKeysLoading] = useState(false);
@@ -372,7 +397,7 @@ export function AccountDialog({
     setAuthError(null);
     setAuthNotice(null);
     setMissionError(null);
-    setMissionNeedsGithubLink(false);
+    setMissionErrorAction(null);
     setKeyError(null);
     setCreatedKeySecret(null);
     keysLoadSeqRef.current += 1;
@@ -391,10 +416,12 @@ export function AccountDialog({
 
   const handleConnectGithub = async () => {
     setMissionError(null);
-    setMissionNeedsGithubLink(false);
+    setMissionErrorAction(null);
     if (hasLogto) {
       onBeforeRedirect?.();
-      startLogtoSignIn("github", "/", "redirect");
+      window.location.assign(
+        `/api/sso/logto/github-link?returnTo=${encodeURIComponent("/?open=missions")}`,
+      );
       return;
     }
     if (!publicConfig.providers.github) {
@@ -404,18 +431,25 @@ export function AccountDialog({
     try {
       await authClient.linkSocial({
         provider: "github",
-        callbackURL: "/",
+        callbackURL: "/?open=missions",
       });
     } catch (err) {
       setMissionError(err instanceof Error ? err.message : t("error.generic"));
     }
   };
 
+  const handleLogtoReauth = () => {
+    setMissionError(null);
+    setMissionErrorAction(null);
+    onBeforeRedirect?.();
+    startLogtoSignIn("email", "/?open=missions", "redirect");
+  };
+
   const handleStarMission = async () => {
     if (missionInFlightRef.current || starCompleted) return;
     missionInFlightRef.current = true;
     setMissionError(null);
-    setMissionNeedsGithubLink(false);
+    setMissionErrorAction(null);
     setMissionBusy("github");
     try {
       const res = await fetch("/api/missions/github-star", {
@@ -427,11 +461,11 @@ export function AccountDialog({
       };
       if (!res.ok) {
         if (body.error?.code === "GITHUB_NOT_LINKED") {
-          setMissionError(hasLogto ? t("m1.logtoReauth") : t("m1.notLinked"));
-          setMissionNeedsGithubLink(hasLogto || hasGithub);
+          setMissionError(t("m1.notLinked"));
+          setMissionErrorAction(hasLogto || hasGithub ? "github_link" : null);
         } else if (body.error?.code === "LOGTO_REAUTH_REQUIRED") {
           setMissionError(t("m1.logtoReauth"));
-          setMissionNeedsGithubLink(hasLogto);
+          setMissionErrorAction(hasLogto ? "logto_reauth" : hasGithub ? "github_link" : null);
         } else {
           setMissionError(body.error?.message || t("error.generic"));
         }
@@ -451,6 +485,13 @@ export function AccountDialog({
     missionInFlightRef.current = true;
     setMissionError(null);
     setMissionBusy("x");
+    if (typeof window !== "undefined") {
+      try {
+        window.open(xProfileUrl, "_blank", "noopener,noreferrer");
+      } catch {
+        // Ignore popup restrictions in headless or restricted contexts
+      }
+    }
     try {
       const res = await fetch("/api/missions/x-follow", {
         method: "POST",
@@ -556,6 +597,9 @@ export function AccountDialog({
   const starCompleted = Boolean(summary?.missions.githubStar.completed);
   const xCompleted = Boolean(summary?.missions.xFollow.completed);
   const recentLogs = summary?.recentLogs ?? [];
+  const xHandle =
+    (publicConfig.xHandle || "FireTablePlus").trim().replace(/^@+/, "") || "FireTablePlus";
+  const xProfileUrl = `https://x.com/${encodeURIComponent(xHandle)}`;
 
   const mcpUrl = `${origin}/api/mcp`;
   const curlCmd = `curl -X POST ${origin}/api/transcript -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '{"url":"..."}'`;
@@ -791,17 +835,17 @@ export function AccountDialog({
               <tbody>
                 <tr>
                   <td>{t("tier.guest")}</td>
-                  <td className="tabular">3 {t("cr")}</td>
+                  <td className="tabular">1 {t("cr")}</td>
                   <td>720p</td>
                 </tr>
                 <tr>
                   <td>{t("tier.signed")}</td>
-                  <td className="tabular">8 {t("cr")}</td>
+                  <td className="tabular">2 {t("cr")}</td>
                   <td>1080p + API</td>
                 </tr>
                 <tr>
                   <td>{t("tier.starred")}</td>
-                  <td className="tabular">20 {t("cr")}</td>
+                  <td className="tabular">6 {t("cr")}</td>
                   <td>4K UHD</td>
                 </tr>
               </tbody>
@@ -847,17 +891,23 @@ export function AccountDialog({
 
           <div id="panelMissions" className="tab-panel" hidden={activePanel !== "missions"}>
             {missionError ? (
-              missionNeedsGithubLink ? (
+              missionErrorAction ? (
                 <div className="inline-alert inline-alert--actionable" role="alert">
                   <span>{missionError}</span>
                   <button
                     type="button"
                     className="inline-alert-cta"
                     onClick={() => {
-                      void handleConnectGithub();
+                      if (missionErrorAction === "logto_reauth") {
+                        handleLogtoReauth();
+                      } else {
+                        void handleConnectGithub();
+                      }
                     }}
                   >
-                    {t("m1.connectBtn")}
+                    {missionErrorAction === "logto_reauth"
+                      ? t("auth.firetableId")
+                      : t("m1.connectBtn")}
                   </button>
                 </div>
               ) : (
@@ -884,7 +934,7 @@ export function AccountDialog({
                         <>
                           <span className="reward-item">
                             <DailyCycleIcon />
-                            <span>8 {t("ent.perDay")}</span>
+                            <span>2 {t("ent.perDay")}</span>
                           </span>
                           <span className="reward-item">
                             <QualityFrameIcon />
@@ -952,7 +1002,9 @@ export function AccountDialog({
                   <PlatformGlyphIcon glyph="x" />
                 </span>
                 <div className="mission-body">
-                  <div className="row-title">{t("m3.title")}</div>
+                  <div className="row-title">
+                    {renderXMissionTitle(t("m3.title"), xHandle, xProfileUrl)}
+                  </div>
                   <div className="reward-metrics tabular">
                     <span className="reward-item">
                       <CreditsBoltIcon />

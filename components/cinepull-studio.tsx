@@ -78,7 +78,7 @@ const DEFAULT_CONFIG: PublicClientConfig = {
   deliveryMode: "local",
   providers: { github: false, google: false },
   githubStarRepo: "FireTable/cinepull",
-  xHandle: "FireTable",
+  xHandle: "FireTablePlus",
 };
 
 function pickDefaultOptionIndex(
@@ -415,6 +415,15 @@ export function CinepullStudio({
     }
 
     void refreshSummary();
+
+    if (params.get("open") === "missions") {
+      params.delete("open");
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+      window.history.replaceState(null, "", nextUrl);
+      setDialogPanel("missions");
+      setDialogOpen(true);
+    }
 
     const urlParam = params.get("url");
     const pendingUrl = consumePendingSignInUrl();

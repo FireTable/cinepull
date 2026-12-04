@@ -13,6 +13,7 @@ import { inspectM3u8AndValidateUrls, probeWithFfprobe } from "@/lib/engine/ffmpe
 import { fetchSsrfSafe } from "@/lib/engine/http";
 import { withSsrfProxy } from "@/lib/engine/ssrf-proxy";
 import {
+  buildAudioOptions,
   computeCreditCost,
   extractHashtags,
   formatBytes,
@@ -122,66 +123,147 @@ export function hasPlayableYtdlpPayload(payload: YtdlpJsonPayload): boolean {
   return true;
 }
 
+const PROBE_CACHE_TTL_MS = 10 * 60 * 1000;
+const PROBE_CACHE_MAX_ENTRIES = 500;
+
+declare global {
+  var __cinepullProbeCache: Map<string, { result: ProbeResult; expiresAt: number }> | undefined;
+}
+
+function getProbeCacheMap(): Map<string, { result: ProbeResult; expiresAt: number }> {
+  if (!globalThis.__cinepullProbeCache) {
+    globalThis.__cinepullProbeCache = new Map();
+  }
+  return globalThis.__cinepullProbeCache;
+}
+
+export function getCachedProbeResult(canonicalUrl: string): ProbeResult | null {
+  const map = getProbeCacheMap();
+  const entry = map.get(canonicalUrl);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    map.delete(canonicalUrl);
+    return null;
+  }
+  return entry.result;
+}
+
+function setCachedProbeResult(key: string, result: ProbeResult): void {
+  const map = getProbeCacheMap();
+  const now = Date.now();
+  if (map.size >= PROBE_CACHE_MAX_ENTRIES) {
+    for (const [k, v] of map) {
+      if (v.expiresAt <= now) map.delete(k);
+    }
+    if (map.size >= PROBE_CACHE_MAX_ENTRIES) {
+      const oldestKey = map.keys().next().value;
+      if (oldestKey !== undefined) map.delete(oldestKey);
+    }
+  }
+  map.set(key, { result, expiresAt: now + PROBE_CACHE_TTL_MS });
+}
+
 function buildVideoOptionsFromMaxHeight(
   maxHeight: number | null,
-  baseSizeBytes?: number | null,
+  sizeResolver?: number | null | ((capHeight: number) => number | undefined),
 ): FormatOption[] {
   const options: FormatOption[] = [];
-  const sizeStr = formatBytes(baseSizeBytes);
   const effectiveMax = maxHeight ?? 720;
+  const resolveSize = (cap: number): number | undefined => {
+    const raw = typeof sizeResolver === "function" ? sizeResolver(cap) : sizeResolver;
+    return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? Math.round(raw) : undefined;
+  };
 
   if (effectiveMax >= 2160) {
+    const bytes = resolveSize(2160);
     options.push({
       id: "4k_mp4",
       name: "4K MP4",
       ext: "mp4",
-      cost: computeCreditCost("video", "4k_mp4"),
-      sizeBytes: baseSizeBytes ?? undefined,
-      size: sizeStr,
+      cost: computeCreditCost("video", "4k_mp4", bytes),
+      sizeBytes: bytes,
+      size: formatBytes(bytes),
       height: 2160,
     });
   }
   if (effectiveMax >= 1080) {
+    const bytes = resolveSize(1080);
     options.push({
       id: "1080p_mp4",
       name: "1080p MP4",
       ext: "mp4",
-      cost: computeCreditCost("video", "1080p_mp4"),
-      sizeBytes: baseSizeBytes ?? undefined,
-      size: sizeStr,
+      cost: computeCreditCost("video", "1080p_mp4", bytes),
+      sizeBytes: bytes,
+      size: formatBytes(bytes),
       height: 1080,
     });
   }
+  const bytes720 = resolveSize(720);
   options.push({
     id: "720p_mp4",
     name: "720p MP4",
     ext: "mp4",
-    cost: computeCreditCost("video", "720p_mp4"),
-    sizeBytes: baseSizeBytes ?? undefined,
-    size: sizeStr,
+    cost: computeCreditCost("video", "720p_mp4", bytes720),
+    sizeBytes: bytes720,
+    size: formatBytes(bytes720),
     height: Math.min(effectiveMax, 720),
   });
 
   return options;
 }
 
-function defaultAudioOptions(): FormatOption[] {
-  return [
-    {
-      id: "m4a",
-      name: "M4A",
-      ext: "m4a",
-      cost: computeCreditCost("audio", "m4a"),
-      size: "—",
-    },
-    {
-      id: "mp3_320k",
-      name: "MP3 320k",
-      ext: "mp3",
-      cost: computeCreditCost("audio", "mp3_320k"),
-      size: "—",
-    },
-  ];
+function estimateHlsSizeForTier(
+  variants: ReadonlyArray<{ bandwidth?: number; height?: number }>,
+  maxHeight: number,
+  durationSec: number | null,
+  fallbackBitrateBps?: number | null,
+): number | undefined {
+  if (!durationSec || !Number.isFinite(durationSec) || durationSec <= 0) {
+    return undefined;
+  }
+  const withBw = variants.filter(
+    (v) => typeof v.bandwidth === "number" && Number.isFinite(v.bandwidth) && v.bandwidth > 0,
+  );
+  const underCap = withBw.filter((v) => typeof v.height !== "number" || v.height <= maxHeight);
+  const pool = underCap.length > 0 ? underCap : withBw;
+  const sorted = [...pool].sort((a, b) => {
+    const hDiff = (b.height ?? 0) - (a.height ?? 0);
+    if (hDiff !== 0) return hDiff;
+    return (b.bandwidth ?? 0) - (a.bandwidth ?? 0);
+  });
+  const bandwidth =
+    sorted[0]?.bandwidth ??
+    (typeof fallbackBitrateBps === "number" &&
+    Number.isFinite(fallbackBitrateBps) &&
+    fallbackBitrateBps > 0
+      ? fallbackBitrateBps
+      : undefined);
+  return bandwidth ? Math.round((bandwidth * durationSec) / 8) : undefined;
+}
+
+function estimateAudioBytesFromYtdlp(
+  formats: YtdlpFormatEntry[],
+  durationSec: number | null,
+): number | undefined {
+  let bestAudio: YtdlpFormatEntry | undefined;
+  for (const fmt of formats) {
+    if (!isPlayableYtdlpFormat(fmt)) continue;
+    const vcodec = fmt.vcodec?.trim().toLowerCase();
+    const acodec = fmt.acodec?.trim().toLowerCase();
+    if (acodec && acodec !== "none" && (!vcodec || vcodec === "none")) {
+      if (!bestAudio || (fmt.tbr ?? 0) > (bestAudio.tbr ?? 0)) {
+        bestAudio = fmt;
+      }
+    }
+  }
+  const aSize = bestAudio?.filesize ?? bestAudio?.filesize_approx;
+  if (typeof aSize === "number" && aSize > 0) {
+    return aSize;
+  }
+  if (durationSec && durationSec > 0 && bestAudio?.tbr) {
+    return Math.round((bestAudio.tbr * 1000 * durationSec) / 8);
+  }
+  return undefined;
 }
 
 function defaultTextOptions(): FormatOption[] {
@@ -354,6 +436,14 @@ export async function probeMedia(input: { url: string }): Promise<ProbeResult> {
     }
   }
 
+  const cacheAndReturn = (result: ProbeResult): ProbeResult => {
+    setCachedProbeResult(result.canonicalUrl, result);
+    if (initialCanonical !== result.canonicalUrl) {
+      setCachedProbeResult(initialCanonical, result);
+    }
+    return result;
+  };
+
   const isHls =
     detected.platform === "m3u8" ||
     pathnameLower.endsWith(".m3u8") ||
@@ -363,6 +453,7 @@ export async function probeMedia(input: { url: string }): Promise<ProbeResult> {
     const manifest = await inspectM3u8AndValidateUrls(canonicalUrl);
     let durationSec = manifest.durationSec;
     let maxHeight = manifest.maxHeight;
+    let ffBitrateBps: number | null = null;
 
     try {
       const ff = await probeWithFfprobe(canonicalUrl, {
@@ -372,6 +463,10 @@ export async function probeMedia(input: { url: string }): Promise<ProbeResult> {
       const rawDur = ff.format?.duration ? Number.parseFloat(ff.format.duration) : null;
       if (rawDur !== null && Number.isFinite(rawDur) && rawDur > 0) {
         durationSec = Math.round(rawDur);
+      }
+      const rawBitrate = ff.format?.bit_rate ? Number.parseInt(ff.format.bit_rate, 10) : null;
+      if (rawBitrate !== null && Number.isFinite(rawBitrate) && rawBitrate > 0) {
+        ffBitrateBps = rawBitrate;
       }
       for (const stream of ff.streams ?? []) {
         if (stream.codec_type === "video" && typeof stream.height === "number") {
@@ -387,7 +482,7 @@ export async function probeMedia(input: { url: string }): Promise<ProbeResult> {
       // Manifest inspection already validated streams if ffprobe could not infer duration
     }
 
-    return {
+    return cacheAndReturn({
       originalUrl: input.url,
       cleanUrl: canonicalUrl,
       canonicalUrl,
@@ -399,14 +494,16 @@ export async function probeMedia(input: { url: string }): Promise<ProbeResult> {
       durationLabel: formatDurationLabel(durationSec),
       thumbnailUrl: null,
       options: {
-        video: buildVideoOptionsFromMaxHeight(maxHeight),
-        audio: defaultAudioOptions(),
+        video: buildVideoOptionsFromMaxHeight(maxHeight, (cap) =>
+          estimateHlsSizeForTier(manifest.variants, cap, durationSec, ffBitrateBps),
+        ),
+        audio: buildAudioOptions(durationSec),
         text: [],
       },
       engineHint: "ffmpeg",
       bypassExtractorProxy: safe.bypassExtractorProxy,
       sourceHeight: maxHeight,
-    };
+    });
   }
 
   const isSubtitleFile =
@@ -415,7 +512,7 @@ export async function probeMedia(input: { url: string }): Promise<ProbeResult> {
     (headInfo?.contentType.includes("subrip") ?? false);
 
   if (isSubtitleFile) {
-    return {
+    return cacheAndReturn({
       originalUrl: input.url,
       cleanUrl: canonicalUrl,
       canonicalUrl,
@@ -433,7 +530,7 @@ export async function probeMedia(input: { url: string }): Promise<ProbeResult> {
       },
       engineHint: "aria2",
       bypassExtractorProxy: safe.bypassExtractorProxy,
-    };
+    });
   }
 
   const isDirectMedia =
@@ -478,7 +575,7 @@ export async function probeMedia(input: { url: string }): Promise<ProbeResult> {
     const author = ff.format?.tags?.artist?.trim() || parsedCanonical.hostname;
     const detectedExt = inferVideoExtFromProbe(ext, headInfo?.contentType, ff.format?.format_name);
 
-    return {
+    return cacheAndReturn({
       originalUrl: input.url,
       cleanUrl: canonicalUrl,
       canonicalUrl,
@@ -491,14 +588,14 @@ export async function probeMedia(input: { url: string }): Promise<ProbeResult> {
       thumbnailUrl: null,
       options: {
         video: hasVideo ? buildVideoOptionsFromMaxHeight(maxHeight, sizeBytes) : [],
-        audio: defaultAudioOptions(),
+        audio: buildAudioOptions(durationSec, !hasVideo ? sizeBytes : undefined),
         text: hasSubtitles ? defaultTextOptions() : [],
       },
       engineHint: "aria2",
       bypassExtractorProxy: safe.bypassExtractorProxy,
       sourceHeight: maxHeight,
       detectedExt,
-    };
+    });
   }
 
   // Reject clearly non-HTML, non-media direct responses (e.g. application/json, text/plain, application/xml)
@@ -517,7 +614,7 @@ export async function probeMedia(input: { url: string }): Promise<ProbeResult> {
         canonicalUrl,
       });
       if (nativeProbe) {
-        return nativeProbe;
+        return cacheAndReturn(nativeProbe);
       }
     } catch (err) {
       if (err instanceof SsrfBlockedError) {
@@ -535,7 +632,7 @@ export async function probeMedia(input: { url: string }): Promise<ProbeResult> {
         canonicalUrl,
       });
       if (nativeProbe) {
-        return nativeProbe;
+        return cacheAndReturn(nativeProbe);
       }
     } catch (err) {
       if (err instanceof SsrfBlockedError) {
@@ -643,10 +740,10 @@ export async function probeMedia(input: { url: string }): Promise<ProbeResult> {
     }
   }
 
-  const videoOptions = buildVideoOptionsFromMaxHeight(maxHeight).map((opt) => {
-    const estimated = estimateSizeForTier(formats, opt.height ?? 720, durationSec);
-    return estimated ? { ...opt, sizeBytes: estimated, size: formatBytes(estimated) } : opt;
-  });
+  const videoOptions = buildVideoOptionsFromMaxHeight(maxHeight, (cap) =>
+    estimateSizeForTier(formats, cap, durationSec),
+  );
+  const audioBytes = estimateAudioBytesFromYtdlp(formats, durationSec);
 
   const hasSubtitles =
     Object.keys(payload.subtitles ?? {}).length > 0 ||
@@ -707,7 +804,7 @@ export async function probeMedia(input: { url: string }): Promise<ProbeResult> {
   const resolutionLabel =
     bestVideoWidth && bestVideoHeight ? `${bestVideoWidth}×${bestVideoHeight}` : null;
 
-  return {
+  return cacheAndReturn({
     originalUrl: input.url,
     cleanUrl: canonicalUrl,
     canonicalUrl,
@@ -729,10 +826,10 @@ export async function probeMedia(input: { url: string }): Promise<ProbeResult> {
     resolutionLabel,
     options: {
       video: videoOptions,
-      audio: defaultAudioOptions(),
+      audio: buildAudioOptions(durationSec, audioBytes),
       text: hasSubtitles ? defaultTextOptions() : [],
     },
     engineHint: "ytdlp",
     bypassExtractorProxy: safe.bypassExtractorProxy,
-  };
+  });
 }

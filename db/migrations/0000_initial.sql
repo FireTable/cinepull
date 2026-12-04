@@ -49,8 +49,8 @@ CREATE TABLE "role" (
 );
 --> statement-breakpoint
 INSERT INTO "role" ("id", "name", "credit_limit", "window_hours") VALUES
-	('guest', 'Guest', 3, 24),
-	('user', 'User', 8, 24),
+	('guest', 'Guest', 1, 24),
+	('user', 'User', 2, 24),
 	('admin', 'Admin', NULL, 24)
 ON CONFLICT ("id") DO NOTHING;
 --> statement-breakpoint

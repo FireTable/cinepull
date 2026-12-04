@@ -61,15 +61,15 @@ export async function GET(req: Request): Promise<Response> {
 
 ## Credit Costs & Tiers (when PUBLIC_MODE=true)
 - Transcripts (\`markdown\`, \`srt\`): 0 credits
-- Audio (\`m4a\`, \`mp3_320k\`): 1 credit
-- Video \`720p_mp4\`: 1 credit
-- Video \`1080p_mp4\`: 2 credits
-- Video \`4k_mp4\`: 4 credits
+- Audio (\`m4a\`, \`mp3_320k\`): 1 credit (<= 100 MiB), 2 credits (> 100 MiB)
+- Video \`720p_mp4\`: 1 credit base (+1 for >100 MiB, +2 for >500 MiB, +4 for >1.5 GiB)
+- Video \`1080p_mp4\`: 2 credits base (+1 for >100 MiB, +2 for >500 MiB, +4 for >1.5 GiB)
+- Video \`4k_mp4\`: 4 credits base (+1 for >100 MiB, +2 for >500 MiB, +4 for >1.5 GiB)
 - Tiers:
-  - Guest: 3 credits/day per IP, up to 720p + audio + transcripts
-  - Signed-in: 8 credits/day, up to 1080p + API keys (\`cp_live_...\`)
-  - GitHub Star (${cfg.githubStarRepo}): +30 one-time bonus, 20 credits/day, 4K unlocked, concurrency 2
-  - Follow X (@${cfg.xHandle}): +15 one-time bonus credits
+  - Guest: 1 credit/day per IP, up to 720p + audio + transcripts
+  - Signed-in: 2 credits/day, up to 1080p + API keys (\`cp_live_...\`)
+  - GitHub Star (${cfg.githubStarRepo}): +10 one-time bonus, 6 credits/day, 4K unlocked, concurrency 2
+  - Follow X (@${cfg.xHandle}): +5 one-time bonus credits
 
 ## Discovery & Documentation
 - MCP Discovery Card: ${origin}/.well-known/mcp.json

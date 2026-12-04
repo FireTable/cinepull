@@ -14,8 +14,8 @@ import { creditLedger, userMissions } from "@/lib/credits/schema";
 import { MediaEngineError } from "@/lib/engine/types";
 import { getServerConfig } from "@/lib/env";
 
-export const GITHUB_STAR_BONUS = 30;
-export const X_FOLLOW_BONUS = 15;
+export const GITHUB_STAR_BONUS = 10;
+export const X_FOLLOW_BONUS = 5;
 
 export interface GithubStarMissionResult {
   completed: true;
