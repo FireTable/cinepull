@@ -31,6 +31,10 @@ jobs:
       - run: pnpm exec oxfmt --check
       - run: pnpm exec oxlint --type-aware --type-check --ignore-pattern "tests/e2e-suite/**"
       - run: pnpm typecheck
+      - name: Install ffmpeg for ffprobe unit test
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
       - run: pnpm test:unit
       - run: bash scripts/check-secrets.sh
       - run: pnpm build

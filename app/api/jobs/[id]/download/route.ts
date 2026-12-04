@@ -406,9 +406,9 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
         pull() {
           stream.resume();
         },
-        cancel() {
+        async cancel() {
           stream.destroy();
-          void releaseOnce();
+          await releaseOnce();
         },
       },
       { highWaterMark: 1 },

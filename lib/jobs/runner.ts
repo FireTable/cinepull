@@ -703,52 +703,29 @@ export async function createAndRunJob(input: CreateJobInput): Promise<CreateJobO
       throw new MediaEngineError("INVALID_URL", 400, "No valid HTTP or HTTPS URL found");
     }
 
-    const safe = await assertSafeUrl(distilled.cleanUrl);
-    const canonicalUrl = safe.canonicalUrl;
-    const urlHash = hashUrl(canonicalUrl);
-
     const db = getDb();
     const now = new Date();
     const expiresAt = new Date(now.getTime() + config.jobTtlSeconds * 1000);
     const hmacNonce = guestInfo ? generateNonce(`gt_${guestInfo.guestTag}`) : generateNonce();
 
-    // Reuse active in-flight job for the same actor & media parameters without re-charging
-    const activeExisting = await findSameActorActiveJob({
-      userId: actor.userId,
-      ipHash: actor.ipHash,
-      urlHash,
-      mode: input.mode,
-      quality,
-      expectedFormatLabel: formatLabel,
-      storageMode,
-    });
-    if (activeExisting) {
-      preInsertSettled = true;
-      await refundLegacyPrechargeIfNeeded("IDEMPOTENT_ACTIVE_REUSE");
-      return {
-        job: activeExisting,
-        jobToken: signJobAccessToken(activeExisting.id, activeExisting.createdAt.getTime()),
-        setCookieHeader: guestInfo?.setCookieHeader,
-        rateLimit,
-        reused: true,
-      };
-    }
+    const tryCompleteFromDedup = async (params: {
+      match: Awaited<ReturnType<typeof findDedupCandidate>>;
+      canonicalUrl: string;
+      urlHash: string;
+      checkedCreditAndConc: boolean;
+    }): Promise<CreateJobOutput | null> => {
+      const {
+        match,
+        canonicalUrl: matchCanonicalUrl,
+        urlHash: matchUrlHash,
+        checkedCreditAndConc: alreadyChecked,
+      } = params;
+      if (!match) return null;
 
-    // Check dedup cache next (isolate custom formatId from standard quality-tier cache)
-    const dedupMatch = await findDedupCandidate({
-      urlHash,
-      mode: input.mode,
-      quality,
-      expectedFormatLabel: formatLabel,
-      storageMode,
-      preferActor: actor,
-    });
-
-    if (dedupMatch) {
       let isolated: { filePath: string; fileSizeBytes: number } | null = null;
       try {
         isolated = await isolateDedupArtifact({
-          match: dedupMatch,
+          match,
           newJobId: jobId,
           storageMode,
         });
@@ -757,127 +734,232 @@ export async function createAndRunJob(input: CreateJobInput): Promise<CreateJobO
         isolated = null;
       }
 
-      if (isolated) {
-        const sameActorReuse = isSameActorJob(actor, dedupMatch.candidate);
-        const chargeCost = sameActorReuse ? 0 : nominalCost;
-        if (sameActorReuse) {
-          await refundLegacyPrechargeIfNeeded("IDEMPOTENT_CACHE_REUSE");
-        } else if (quotaPolicy.checkCreditAndConcurrency) {
-          await quotaPolicy.checkCreditAndConcurrency(actor, {
-            jobId,
-            mode: input.mode,
-            quality: pricingQuality,
-            creditCost: chargeCost,
-            skipConcurrency: true,
-          });
-        }
+      if (!isolated) return null;
 
-        const fileName = sanitizeDisplayFilename(dedupMatch.candidate.title, dedupMatch.ext);
-        const mimeType = mimeTypeForExt(dedupMatch.ext);
-        const initialCost = sameActorReuse
-          ? 0
-          : (legacyPrechargedCost ??
-            (!config.publicMode || actor.roleId === "admin" ? 0 : chargeCost));
-
-        let inserted: JobRow;
-        try {
-          inserted = await db.transaction(async (tx) => {
-            await quotaPolicy.acquireLockInTx?.(tx, actor);
-            const [row] = await tx
-              .insert(jobs)
-              .values({
-                id: jobId,
-                userId: actor.userId ?? null,
-                apiKeyId: actor.apiKeyId ?? null,
-                clientIpHash: actor.ipHash,
-                source,
-                platform: dedupMatch.candidate.platform,
-                originalUrl: input.url,
-                canonicalUrl,
-                urlHash,
-                title: dedupMatch.candidate.title,
-                author: dedupMatch.candidate.author,
-                durationSec: dedupMatch.candidate.durationSec,
-                mode: input.mode,
-                quality,
-                formatLabel,
-                status: "completed",
-                progressPct: 100,
-                creditCost: initialCost,
-                storageMode,
-                filePath: isolated.filePath,
-                fileName,
-                mimeType,
-                fileSizeBytes: isolated.fileSizeBytes,
-                cacheHit: true,
-                downloadCount: 0,
-                maxDownloads: 3,
-                activeStreams: 0,
-                hmacNonce,
-                expiresAt,
-                lastAccessedAt: now,
-                createdAt: now,
-                updatedAt: now,
-              })
-              .returning();
-
-            if (!sameActorReuse && chargeCost > 0 && quotaPolicy.prechargeInTx) {
-              const precharge = await quotaPolicy.prechargeInTx(tx, actor, {
-                jobId,
-                mode: input.mode,
-                quality: pricingQuality,
-                creditCost: chargeCost,
-                source,
-              });
-              if (!precharge.allowed) {
-                throw new MediaEngineError(precharge.code, precharge.status, precharge.message);
-              }
-              if (precharge.creditCost !== row.creditCost) {
-                const [updatedRow] = await tx
-                  .update(jobs)
-                  .set({ creditCost: precharge.creditCost })
-                  .where(eq(jobs.id, row.id))
-                  .returning();
-                return updatedRow ?? row;
-              }
-            }
-
-            return row;
-          });
-        } catch (err) {
-          await cleanupJobArtifact({ id: jobId, storageMode, filePath: isolated.filePath }).catch(
-            () => {},
-          );
-          throw err;
-        }
-
-        preInsertSettled = true;
-        quotaPolicy.releasePendingSlot?.(jobId);
-
-        await quotaPolicy.recordDownloadLog({
-          actor,
-          jobId: inserted.id,
-          source,
-          platform: inserted.platform,
-          urlHash,
-          quality,
-          sizeBytes: isolated.fileSizeBytes,
-          durationMs: 0,
-          creditDelta: inserted.creditCost > 0 ? -inserted.creditCost : 0,
-          cacheHit: true,
+      const sameActorReuse = isSameActorJob(actor, match.candidate);
+      const chargeCost = sameActorReuse ? 0 : nominalCost;
+      if (sameActorReuse) {
+        await refundLegacyPrechargeIfNeeded("IDEMPOTENT_CACHE_REUSE");
+      } else if (!alreadyChecked && quotaPolicy.checkCreditAndConcurrency) {
+        await quotaPolicy.checkCreditAndConcurrency(actor, {
+          jobId,
+          mode: input.mode,
+          quality: pricingQuality,
+          creditCost: chargeCost,
+          skipConcurrency: true,
         });
+      }
 
+      const fileName = sanitizeDisplayFilename(match.candidate.title, match.ext);
+      const mimeType = mimeTypeForExt(match.ext);
+      const initialCost = sameActorReuse
+        ? 0
+        : (legacyPrechargedCost ??
+          (!config.publicMode || actor.roleId === "admin" ? 0 : chargeCost));
+
+      let inserted: JobRow;
+      try {
+        inserted = await db.transaction(async (tx) => {
+          await quotaPolicy.acquireLockInTx?.(tx, actor);
+          const [row] = await tx
+            .insert(jobs)
+            .values({
+              id: jobId,
+              userId: actor.userId ?? null,
+              apiKeyId: actor.apiKeyId ?? null,
+              clientIpHash: actor.ipHash,
+              source,
+              platform: match.candidate.platform,
+              originalUrl: input.url,
+              canonicalUrl: matchCanonicalUrl,
+              urlHash: matchUrlHash,
+              title: match.candidate.title,
+              author: match.candidate.author,
+              durationSec: match.candidate.durationSec,
+              mode: input.mode,
+              quality,
+              formatLabel,
+              status: "completed",
+              progressPct: 100,
+              creditCost: initialCost,
+              storageMode,
+              filePath: isolated.filePath,
+              fileName,
+              mimeType,
+              fileSizeBytes: isolated.fileSizeBytes,
+              cacheHit: true,
+              downloadCount: 0,
+              maxDownloads: 3,
+              activeStreams: 0,
+              hmacNonce,
+              expiresAt,
+              lastAccessedAt: now,
+              createdAt: now,
+              updatedAt: now,
+            })
+            .returning();
+
+          if (!sameActorReuse && chargeCost > 0 && quotaPolicy.prechargeInTx) {
+            const precharge = await quotaPolicy.prechargeInTx(tx, actor, {
+              jobId,
+              mode: input.mode,
+              quality: pricingQuality,
+              creditCost: chargeCost,
+              source,
+            });
+            if (!precharge.allowed) {
+              throw new MediaEngineError(precharge.code, precharge.status, precharge.message);
+            }
+            if (precharge.creditCost !== row.creditCost) {
+              const [updatedRow] = await tx
+                .update(jobs)
+                .set({ creditCost: precharge.creditCost })
+                .where(eq(jobs.id, row.id))
+                .returning();
+              return updatedRow ?? row;
+            }
+          }
+
+          return row;
+        });
+      } catch (err) {
+        await cleanupJobArtifact({ id: jobId, storageMode, filePath: isolated.filePath }).catch(
+          () => {},
+        );
+        throw err;
+      }
+
+      preInsertSettled = true;
+      quotaPolicy.releasePendingSlot?.(jobId);
+
+      await quotaPolicy.recordDownloadLog({
+        actor,
+        jobId: inserted.id,
+        source,
+        platform: inserted.platform,
+        urlHash: matchUrlHash,
+        quality,
+        sizeBytes: isolated.fileSizeBytes,
+        durationMs: 0,
+        creditDelta: inserted.creditCost > 0 ? -inserted.creditCost : 0,
+        cacheHit: true,
+      });
+
+      return {
+        job: inserted,
+        jobToken: signJobAccessToken(inserted.id, inserted.createdAt.getTime()),
+        downloadUrl: buildJobDownloadUrl(inserted),
+        setCookieHeader: guestInfo?.setCookieHeader,
+        rateLimit,
+      };
+    };
+
+    // Fast path before any outbound HTTP probe: coalesce/reuse identical actor jobs
+    const rawUrlHash = hashUrl(distilled.cleanUrl);
+    const rawActiveExisting = await findSameActorActiveJob({
+      userId: actor.userId,
+      ipHash: actor.ipHash,
+      urlHash: rawUrlHash,
+      mode: input.mode,
+      quality,
+      expectedFormatLabel: formatLabel,
+      storageMode,
+    });
+    if (rawActiveExisting) {
+      preInsertSettled = true;
+      await refundLegacyPrechargeIfNeeded("IDEMPOTENT_ACTIVE_REUSE");
+      return {
+        job: rawActiveExisting,
+        jobToken: signJobAccessToken(rawActiveExisting.id, rawActiveExisting.createdAt.getTime()),
+        setCookieHeader: guestInfo?.setCookieHeader,
+        rateLimit,
+        reused: true,
+      };
+    }
+
+    const rawDedupMatch = await findDedupCandidate({
+      urlHash: rawUrlHash,
+      mode: input.mode,
+      quality,
+      expectedFormatLabel: formatLabel,
+      storageMode,
+      preferActor: actor,
+    });
+    if (rawDedupMatch && isSameActorJob(actor, rawDedupMatch.candidate)) {
+      const sameActorDedupResult = await tryCompleteFromDedup({
+        match: rawDedupMatch,
+        canonicalUrl: rawDedupMatch.candidate.canonicalUrl || distilled.cleanUrl,
+        urlHash: rawUrlHash,
+        checkedCreditAndConc: false,
+      });
+      if (sameActorDedupResult) {
+        return sameActorDedupResult;
+      }
+    }
+
+    // Enforce credits and concurrency before performing any outbound SSRF fetch
+    let checkedCreditAndConc = false;
+    if (quotaPolicy.checkCreditAndConcurrency) {
+      await quotaPolicy.checkCreditAndConcurrency(actor, {
+        jobId,
+        mode: input.mode,
+        quality: pricingQuality,
+        creditCost: nominalCost,
+        ...(rawDedupMatch ? { skipConcurrency: true } : {}),
+      });
+      checkedCreditAndConc = true;
+    }
+
+    const safe = await assertSafeUrl(distilled.cleanUrl);
+    const canonicalUrl = safe.canonicalUrl;
+    const urlHash = hashUrl(canonicalUrl);
+
+    if (canonicalUrl !== distilled.cleanUrl) {
+      const activeExisting = await findSameActorActiveJob({
+        userId: actor.userId,
+        ipHash: actor.ipHash,
+        urlHash,
+        mode: input.mode,
+        quality,
+        expectedFormatLabel: formatLabel,
+        storageMode,
+      });
+      if (activeExisting) {
+        preInsertSettled = true;
+        await refundLegacyPrechargeIfNeeded("IDEMPOTENT_ACTIVE_REUSE");
         return {
-          job: inserted,
-          jobToken: signJobAccessToken(inserted.id, inserted.createdAt.getTime()),
-          downloadUrl: buildJobDownloadUrl(inserted),
+          job: activeExisting,
+          jobToken: signJobAccessToken(activeExisting.id, activeExisting.createdAt.getTime()),
           setCookieHeader: guestInfo?.setCookieHeader,
           rateLimit,
+          reused: true,
         };
       }
     }
 
-    if (quotaPolicy.checkCreditAndConcurrency) {
+    const dedupMatch =
+      canonicalUrl === distilled.cleanUrl
+        ? rawDedupMatch
+        : await findDedupCandidate({
+            urlHash,
+            mode: input.mode,
+            quality,
+            expectedFormatLabel: formatLabel,
+            storageMode,
+            preferActor: actor,
+          });
+
+    const dedupResult = await tryCompleteFromDedup({
+      match: dedupMatch,
+      canonicalUrl,
+      urlHash,
+      checkedCreditAndConc,
+    });
+    if (dedupResult) {
+      return dedupResult;
+    }
+
+    if (!checkedCreditAndConc && quotaPolicy.checkCreditAndConcurrency) {
       await quotaPolicy.checkCreditAndConcurrency(actor, {
         jobId,
         mode: input.mode,
