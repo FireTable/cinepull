@@ -9,6 +9,7 @@ import {
   computeCreditCost,
   extractHashtags,
   formatBytes,
+  formatCodecLabel,
   formatDurationLabel,
   formatPublishedDate,
   MediaEngineError,
@@ -42,6 +43,8 @@ export interface BilibiliDashStream {
   width?: number;
   height?: number;
   codecs?: string;
+  frameRate?: string;
+  frame_rate?: string;
 }
 
 interface BilibiliViewResponse {
@@ -267,6 +270,8 @@ async function loadVideoMetadataAndPlayurl(
   tags: string[];
   publishedAt: string | null;
   resolutionLabel: string | null;
+  partLabel: string | null;
+  dimensionHeight: number | null;
   playData: NonNullable<BilibiliPlayurlResponse["data"]>;
 }> {
   const cookies = await getAnonymousBuvidCookies();
@@ -342,10 +347,11 @@ async function loadVideoMetadataAndPlayurl(
   const publishedAt = formatPublishedDate(null, viewRes.data.pubdate);
   const dimW = viewRes.data.dimension?.width;
   const dimH = viewRes.data.dimension?.height;
+  const dimensionHeight =
+    typeof dimH === "number" && Number.isFinite(dimH) && dimH > 0 ? dimH : null;
   const resolutionLabel =
-    typeof dimW === "number" && dimW > 0 && typeof dimH === "number" && dimH > 0
-      ? `${dimW}×${dimH}`
-      : null;
+    typeof dimW === "number" && dimW > 0 && dimensionHeight ? `${dimW}×${dimensionHeight}` : null;
+  const partLabel = formatBilibiliPartLabel(pages, ref.page);
 
   return {
     bvid: viewRes.data.bvid,
@@ -358,7 +364,137 @@ async function loadVideoMetadataAndPlayurl(
     tags,
     publishedAt,
     resolutionLabel,
+    partLabel,
+    dimensionHeight,
     playData: playRes.data,
+  };
+}
+
+/** Format `"P2/12 · Part Title"` for multi-part Bilibili videos, or `null` for single-part videos. */
+export function formatBilibiliPartLabel(
+  pages: ReadonlyArray<{ page?: number; part?: string }>,
+  requestedPage: number,
+): string | null {
+  if (!Array.isArray(pages) || pages.length <= 1) return null;
+  const targetPage = pages.find((p) => p.page === requestedPage) ?? pages[0];
+  const pageNum = targetPage?.page ?? requestedPage;
+  const rawPart = typeof targetPage?.part === "string" ? targetPage.part.trim() : "";
+  return rawPart ? `P${pageNum}/${pages.length} · ${rawPart}` : `P${pageNum}/${pages.length}`;
+}
+
+export interface BilibiliStreamSummary {
+  maxHeight: number | null;
+  effectiveMax: number;
+  videoOptions: FormatOption[];
+  audioOptions: FormatOption[];
+  codecSummary: string | null;
+  streamCapped: boolean;
+}
+
+/** Build Bilibili format options, codec labels, and anonymous stream-cap flag. */
+export function summarizeBilibiliStreams(input: {
+  videos: readonly BilibiliDashStream[];
+  audios: readonly BilibiliDashStream[];
+  durationSec: number | null;
+  acceptQuality?: number[];
+  dimensionHeight?: number | null;
+  durlSize?: number | null;
+}): BilibiliStreamSummary {
+  let maxHeight: number | null = null;
+  for (const v of input.videos) {
+    if (typeof v.height === "number" && (maxHeight === null || v.height > maxHeight)) {
+      maxHeight = v.height;
+    }
+  }
+  if (maxHeight === null && input.acceptQuality?.length) {
+    const maxQn = Math.max(...input.acceptQuality);
+    if (maxQn >= 120) maxHeight = 2160;
+    else if (maxQn >= 80) maxHeight = 1080;
+    else maxHeight = 720;
+  }
+
+  const effectiveMax = maxHeight ?? 720;
+  const resolveTierMeta = (
+    cap: number,
+  ): { sizeBytes: number | undefined; codecLabel: string | undefined } => {
+    const picked = pickBestDashTracks(input.videos, input.audios, cap);
+    let sizeBytes: number | undefined;
+    if (picked.video?.bandwidth && input.durationSec) {
+      const totalBps = picked.video.bandwidth + (picked.audio?.bandwidth ?? 128_000);
+      sizeBytes = Math.round((totalBps * input.durationSec) / 8);
+    } else if (typeof input.durlSize === "number" && input.durlSize > 0) {
+      sizeBytes = input.durlSize;
+    }
+    const codecLabel = formatCodecLabel(
+      picked.video?.codecs,
+      picked.video?.frameRate ?? picked.video?.frame_rate,
+    );
+    return { sizeBytes, codecLabel };
+  };
+
+  const videoOptions: FormatOption[] = [];
+  if (effectiveMax >= 2160) {
+    const { sizeBytes, codecLabel } = resolveTierMeta(2160);
+    videoOptions.push({
+      id: "4k_mp4",
+      name: "4K MP4",
+      ext: "mp4",
+      cost: computeCreditCost("video", "4k_mp4", sizeBytes),
+      sizeBytes,
+      size: formatBytes(sizeBytes),
+      height: 2160,
+      ...(codecLabel ? { codecLabel } : {}),
+    });
+  }
+  if (effectiveMax >= 1080) {
+    const { sizeBytes, codecLabel } = resolveTierMeta(1080);
+    videoOptions.push({
+      id: "1080p_mp4",
+      name: "1080p MP4",
+      ext: "mp4",
+      cost: computeCreditCost("video", "1080p_mp4", sizeBytes),
+      sizeBytes,
+      size: formatBytes(sizeBytes),
+      height: 1080,
+      ...(codecLabel ? { codecLabel } : {}),
+    });
+  }
+  {
+    const { sizeBytes, codecLabel } = resolveTierMeta(720);
+    videoOptions.push({
+      id: "720p_mp4",
+      name: "720p MP4",
+      ext: "mp4",
+      cost: computeCreditCost("video", "720p_mp4", sizeBytes),
+      sizeBytes,
+      size: formatBytes(sizeBytes),
+      height: Math.min(effectiveMax, 720),
+      ...(codecLabel ? { codecLabel } : {}),
+    });
+  }
+
+  const pickedAudio = pickBestDashTracks(input.videos, input.audios, 720).audio;
+  const m4aBytes =
+    pickedAudio?.bandwidth && input.durationSec
+      ? Math.round((pickedAudio.bandwidth * input.durationSec) / 8)
+      : undefined;
+  const m4aCodecLabel = formatCodecLabel(pickedAudio?.codecs);
+  const audioOptions = buildAudioOptions(input.durationSec, m4aBytes, m4aCodecLabel);
+
+  const codecSummary = videoOptions[0]?.codecLabel ?? m4aCodecLabel ?? null;
+  const streamCapped = Boolean(
+    typeof input.dimensionHeight === "number" &&
+    input.dimensionHeight >= 1080 &&
+    effectiveMax < 1080,
+  );
+
+  return {
+    maxHeight,
+    effectiveMax,
+    videoOptions,
+    audioOptions,
+    codecSummary,
+    streamCapped,
   };
 }
 
@@ -370,76 +506,14 @@ export async function probeBilibiliApi(input: {
   if (!ref) return null;
 
   const info = await loadVideoMetadataAndPlayurl(ref);
-  const videos = info.playData.dash?.video ?? [];
-  const audios = info.playData.dash?.audio ?? [];
-
-  let maxHeight: number | null = null;
-  for (const v of videos) {
-    if (typeof v.height === "number" && (maxHeight === null || v.height > maxHeight)) {
-      maxHeight = v.height;
-    }
-  }
-  if (maxHeight === null && info.playData.accept_quality) {
-    const maxQn = Math.max(...info.playData.accept_quality);
-    if (maxQn >= 120) maxHeight = 2160;
-    else if (maxQn >= 80) maxHeight = 1080;
-    else maxHeight = 720;
-  }
-
-  const effectiveMax = maxHeight ?? 720;
-  const estimateTierSize = (cap: number): number | undefined => {
-    const picked = pickBestDashTracks(videos, audios, cap);
-    if (picked.video?.bandwidth && info.durationSec) {
-      const totalBps = picked.video.bandwidth + (picked.audio?.bandwidth ?? 128_000);
-      return Math.round((totalBps * info.durationSec) / 8);
-    }
-    const durlSize = info.playData.durl?.[0]?.size;
-    return typeof durlSize === "number" && durlSize > 0 ? durlSize : undefined;
-  };
-
-  const videoOptions: FormatOption[] = [];
-  if (effectiveMax >= 2160) {
-    const sizeBytes = estimateTierSize(2160);
-    videoOptions.push({
-      id: "4k_mp4",
-      name: "4K MP4",
-      ext: "mp4",
-      cost: computeCreditCost("video", "4k_mp4", sizeBytes),
-      sizeBytes,
-      size: formatBytes(sizeBytes),
-      height: 2160,
-    });
-  }
-  if (effectiveMax >= 1080) {
-    const sizeBytes = estimateTierSize(1080);
-    videoOptions.push({
-      id: "1080p_mp4",
-      name: "1080p MP4",
-      ext: "mp4",
-      cost: computeCreditCost("video", "1080p_mp4", sizeBytes),
-      sizeBytes,
-      size: formatBytes(sizeBytes),
-      height: 1080,
-    });
-  }
-  {
-    const sizeBytes = estimateTierSize(720);
-    videoOptions.push({
-      id: "720p_mp4",
-      name: "720p MP4",
-      ext: "mp4",
-      cost: computeCreditCost("video", "720p_mp4", sizeBytes),
-      sizeBytes,
-      size: formatBytes(sizeBytes),
-      height: Math.min(effectiveMax, 720),
-    });
-  }
-
-  const pickedAudio = pickBestDashTracks(videos, audios, 720).audio;
-  const m4aBytes =
-    pickedAudio?.bandwidth && info.durationSec
-      ? Math.round((pickedAudio.bandwidth * info.durationSec) / 8)
-      : undefined;
+  const summary = summarizeBilibiliStreams({
+    videos: info.playData.dash?.video ?? [],
+    audios: info.playData.dash?.audio ?? [],
+    durationSec: info.durationSec,
+    acceptQuality: info.playData.accept_quality,
+    dimensionHeight: info.dimensionHeight,
+    durlSize: info.playData.durl?.[0]?.size ?? null,
+  });
 
   return {
     originalUrl: input.originalUrl,
@@ -456,14 +530,17 @@ export async function probeBilibiliApi(input: {
     tags: info.tags,
     publishedAt: info.publishedAt,
     resolutionLabel: info.resolutionLabel,
+    codecSummary: summary.codecSummary,
+    partLabel: info.partLabel,
+    streamCapped: summary.streamCapped,
     options: {
-      video: videoOptions,
-      audio: buildAudioOptions(info.durationSec, m4aBytes),
+      video: summary.videoOptions,
+      audio: summary.audioOptions,
       text: [],
     },
     engineHint: "bilibili",
     bypassExtractorProxy: false,
-    sourceHeight: maxHeight,
+    sourceHeight: summary.maxHeight,
   };
 }
 

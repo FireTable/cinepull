@@ -193,6 +193,13 @@ export function ActiveStage({
     typeof probe?.resolutionLabel === "string" && probe.resolutionLabel.trim()
       ? probe.resolutionLabel.trim()
       : null;
+  const cleanCodecSummary =
+    typeof probe?.codecSummary === "string" && probe.codecSummary.trim()
+      ? probe.codecSummary.trim()
+      : null;
+  const cleanPartLabel =
+    typeof probe?.partLabel === "string" && probe.partLabel.trim() ? probe.partLabel.trim() : null;
+  const isStreamCapped = Boolean(probe?.streamCapped);
 
   const hasDetails = Boolean(
     probe &&
@@ -200,14 +207,20 @@ export function ActiveStage({
       cleanTags.length > 0 ||
       cleanPublishedAt ||
       cleanResolution ||
+      cleanCodecSummary ||
+      cleanPartLabel ||
+      isStreamCapped ||
       safeTitle.length > 38),
   );
 
   const metaParts: string[] = [];
   if (probe) {
     metaParts.push(formatPlatformLabel(probe.platform));
+    if (cleanPartLabel) metaParts.push(cleanPartLabel);
     if (cleanResolution) metaParts.push(cleanResolution);
+    if (cleanCodecSummary) metaParts.push(cleanCodecSummary);
     if (cleanPublishedAt) metaParts.push(cleanPublishedAt);
+    if (isStreamCapped) metaParts.push(t("stage.streamCap720p"));
   }
 
   return (
@@ -314,6 +327,9 @@ export function ActiveStage({
                 </button>
               ))}
             </div>
+          </div>
+
+          <div className="stage-actions">
             <div ref={qualityAnchorRef} className="quality-anchor">
               <button
                 id="qualityToggleBtn"
@@ -338,6 +354,10 @@ export function ActiveStage({
                   const locked = mode === "video" && isQualityOptionLocked(opt.id, maxQuality);
                   const lockHint =
                     opt.id === "4k_mp4" && authenticated ? t("q.unlockStar") : t("q.unlockSignIn");
+                  const codecPrefix =
+                    typeof opt.codecLabel === "string" && opt.codecLabel.trim()
+                      ? `${opt.codecLabel.trim()} · `
+                      : "";
                   return (
                     <button
                       key={opt.id}
@@ -356,6 +376,7 @@ export function ActiveStage({
                         {locked ? <LockIcon /> : null}
                       </span>
                       <span className="q-meta tabular">
+                        {codecPrefix}
                         {opt.size || "—"} · {locked ? lockHint : `${opt.cost} ${t("creditsUnit")}`}
                       </span>
                     </button>
@@ -363,27 +384,27 @@ export function ActiveStage({
                 })}
               </div>
             </div>
-          </div>
 
-          <button
-            id="pullCta"
-            className="sweep-cta"
-            type="button"
-            data-state={ctaState}
-            disabled={!selectedOption}
-            style={{ "--prog-ratio": String(progRatio) } as CSSProperties}
-            onClick={onPullClick}
-          >
-            <span className="cta-wash" aria-hidden="true" />
-            <span className="cta-content">
-              <span id="ctaLeft" className="tabular">
-                {ctaLeftText}
+            <button
+              id="pullCta"
+              className="sweep-cta"
+              type="button"
+              data-state={ctaState}
+              disabled={!selectedOption}
+              style={{ "--prog-ratio": String(progRatio) } as CSSProperties}
+              onClick={onPullClick}
+            >
+              <span className="cta-wash" aria-hidden="true" />
+              <span className="cta-content">
+                <span id="ctaLeft" className="tabular">
+                  {ctaLeftText}
+                </span>
+                <span id="ctaRight" className="cta-pct tabular" hidden={ctaState !== "pulling"}>
+                  {clampedPct}%
+                </span>
               </span>
-              <span id="ctaRight" className="cta-pct tabular" hidden={ctaState !== "pulling"}>
-                {clampedPct}%
-              </span>
-            </span>
-          </button>
+            </button>
+          </div>
 
           <div className="stage-foot stagger-4" hidden={ctaState === "idle"}>
             <span id="expiryText" className="tabular">

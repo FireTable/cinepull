@@ -17,6 +17,7 @@ import {
   computeCreditCost,
   extractHashtags,
   formatBytes,
+  formatCodecLabel,
   formatDurationLabel,
   formatPublishedDate,
   MediaEngineError,
@@ -52,6 +53,7 @@ export interface YtdlpFormatEntry {
   ext?: string;
   width?: number;
   height?: number;
+  fps?: number;
   vcodec?: string;
   acodec?: string;
   filesize?: number;
@@ -163,50 +165,74 @@ function setCachedProbeResult(key: string, result: ProbeResult): void {
   map.set(key, { result, expiresAt: now + PROBE_CACHE_TTL_MS });
 }
 
+interface VideoTierMeta {
+  sizeBytes?: number;
+  codecLabel?: string;
+}
+
 function buildVideoOptionsFromMaxHeight(
   maxHeight: number | null,
-  sizeResolver?: number | null | ((capHeight: number) => number | undefined),
+  metaResolver?: number | null | ((capHeight: number) => VideoTierMeta | number | undefined),
+  defaultCodecLabel?: string | null,
 ): FormatOption[] {
   const options: FormatOption[] = [];
   const effectiveMax = maxHeight ?? 720;
-  const resolveSize = (cap: number): number | undefined => {
-    const raw = typeof sizeResolver === "function" ? sizeResolver(cap) : sizeResolver;
-    return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? Math.round(raw) : undefined;
+  const resolveMeta = (cap: number): VideoTierMeta => {
+    const raw = typeof metaResolver === "function" ? metaResolver(cap) : metaResolver;
+    if (typeof raw === "number") {
+      return {
+        sizeBytes: Number.isFinite(raw) && raw > 0 ? Math.round(raw) : undefined,
+        codecLabel: defaultCodecLabel ?? undefined,
+      };
+    }
+    if (raw && typeof raw === "object") {
+      return {
+        sizeBytes:
+          typeof raw.sizeBytes === "number" && Number.isFinite(raw.sizeBytes) && raw.sizeBytes > 0
+            ? Math.round(raw.sizeBytes)
+            : undefined,
+        codecLabel: raw.codecLabel ?? defaultCodecLabel ?? undefined,
+      };
+    }
+    return { codecLabel: defaultCodecLabel ?? undefined };
   };
 
   if (effectiveMax >= 2160) {
-    const bytes = resolveSize(2160);
+    const { sizeBytes, codecLabel } = resolveMeta(2160);
     options.push({
       id: "4k_mp4",
       name: "4K MP4",
       ext: "mp4",
-      cost: computeCreditCost("video", "4k_mp4", bytes),
-      sizeBytes: bytes,
-      size: formatBytes(bytes),
+      cost: computeCreditCost("video", "4k_mp4", sizeBytes),
+      sizeBytes,
+      size: formatBytes(sizeBytes),
       height: 2160,
+      ...(codecLabel ? { codecLabel } : {}),
     });
   }
   if (effectiveMax >= 1080) {
-    const bytes = resolveSize(1080);
+    const { sizeBytes, codecLabel } = resolveMeta(1080);
     options.push({
       id: "1080p_mp4",
       name: "1080p MP4",
       ext: "mp4",
-      cost: computeCreditCost("video", "1080p_mp4", bytes),
-      sizeBytes: bytes,
-      size: formatBytes(bytes),
+      cost: computeCreditCost("video", "1080p_mp4", sizeBytes),
+      sizeBytes,
+      size: formatBytes(sizeBytes),
       height: 1080,
+      ...(codecLabel ? { codecLabel } : {}),
     });
   }
-  const bytes720 = resolveSize(720);
+  const meta720 = resolveMeta(720);
   options.push({
     id: "720p_mp4",
     name: "720p MP4",
     ext: "mp4",
-    cost: computeCreditCost("video", "720p_mp4", bytes720),
-    sizeBytes: bytes720,
-    size: formatBytes(bytes720),
+    cost: computeCreditCost("video", "720p_mp4", meta720.sizeBytes),
+    sizeBytes: meta720.sizeBytes,
+    size: formatBytes(meta720.sizeBytes),
     height: Math.min(effectiveMax, 720),
+    ...(meta720.codecLabel ? { codecLabel: meta720.codecLabel } : {}),
   });
 
   return options;
@@ -241,10 +267,10 @@ function estimateHlsSizeForTier(
   return bandwidth ? Math.round((bandwidth * durationSec) / 8) : undefined;
 }
 
-function estimateAudioBytesFromYtdlp(
+function pickBestYtdlpAudio(
   formats: YtdlpFormatEntry[],
   durationSec: number | null,
-): number | undefined {
+): { sizeBytes?: number; codecLabel?: string } {
   let bestAudio: YtdlpFormatEntry | undefined;
   for (const fmt of formats) {
     if (!isPlayableYtdlpFormat(fmt)) continue;
@@ -256,14 +282,15 @@ function estimateAudioBytesFromYtdlp(
       }
     }
   }
+  const codecLabel = formatCodecLabel(bestAudio?.acodec);
   const aSize = bestAudio?.filesize ?? bestAudio?.filesize_approx;
   if (typeof aSize === "number" && aSize > 0) {
-    return aSize;
+    return { sizeBytes: aSize, codecLabel };
   }
   if (durationSec && durationSec > 0 && bestAudio?.tbr) {
-    return Math.round((bestAudio.tbr * 1000 * durationSec) / 8);
+    return { sizeBytes: Math.round((bestAudio.tbr * 1000 * durationSec) / 8), codecLabel };
   }
-  return undefined;
+  return { codecLabel };
 }
 
 function defaultTextOptions(): FormatOption[] {
@@ -357,11 +384,11 @@ function inferVideoExtFromProbe(
   return null;
 }
 
-function estimateSizeForTier(
+function resolveYtdlpTierMeta(
   formats: YtdlpFormatEntry[],
   maxHeight: number,
   durationSec: number | null,
-): number | undefined {
+): VideoTierMeta {
   let bestVideo: YtdlpFormatEntry | undefined;
   let bestAudio: YtdlpFormatEntry | undefined;
 
@@ -376,7 +403,11 @@ function estimateSizeForTier(
       typeof fmt.height === "number" &&
       fmt.height <= maxHeight
     ) {
-      if (!bestVideo || (fmt.height ?? 0) > (bestVideo.height ?? 0)) {
+      if (
+        !bestVideo ||
+        (fmt.height ?? 0) > (bestVideo.height ?? 0) ||
+        ((fmt.height ?? 0) === (bestVideo.height ?? 0) && (fmt.tbr ?? 0) > (bestVideo.tbr ?? 0))
+      ) {
         bestVideo = fmt;
       }
     }
@@ -387,15 +418,22 @@ function estimateSizeForTier(
     }
   }
 
+  const codecLabel = formatCodecLabel(bestVideo?.vcodec, bestVideo?.fps);
   const vSize = bestVideo?.filesize ?? bestVideo?.filesize_approx;
   const aSize = bestAudio?.filesize ?? bestAudio?.filesize_approx;
   if (typeof vSize === "number" && vSize > 0) {
-    return vSize + (typeof aSize === "number" && aSize > 0 ? aSize : 0);
+    return {
+      sizeBytes: vSize + (typeof aSize === "number" && aSize > 0 ? aSize : 0),
+      codecLabel,
+    };
   }
   if (durationSec && durationSec > 0 && bestVideo?.tbr) {
-    return Math.round(((bestVideo.tbr + (bestAudio?.tbr ?? 128)) * 1000 * durationSec) / 8);
+    return {
+      sizeBytes: Math.round(((bestVideo.tbr + (bestAudio?.tbr ?? 128)) * 1000 * durationSec) / 8),
+      codecLabel,
+    };
   }
-  return undefined;
+  return { codecLabel };
 }
 
 export async function probeMedia(input: { url: string }): Promise<ProbeResult> {
@@ -454,6 +492,8 @@ export async function probeMedia(input: { url: string }): Promise<ProbeResult> {
     let durationSec = manifest.durationSec;
     let maxHeight = manifest.maxHeight;
     let ffBitrateBps: number | null = null;
+    let ffVideoCodecLabel: string | undefined;
+    let ffAudioCodecLabel: string | undefined;
 
     try {
       const ff = await probeWithFfprobe(canonicalUrl, {
@@ -469,10 +509,21 @@ export async function probeMedia(input: { url: string }): Promise<ProbeResult> {
         ffBitrateBps = rawBitrate;
       }
       for (const stream of ff.streams ?? []) {
-        if (stream.codec_type === "video" && typeof stream.height === "number") {
-          if (maxHeight === null || stream.height > maxHeight) {
+        if (stream.codec_type === "video") {
+          if (
+            typeof stream.height === "number" &&
+            (maxHeight === null || stream.height > maxHeight)
+          ) {
             maxHeight = stream.height;
           }
+          if (!ffVideoCodecLabel) {
+            ffVideoCodecLabel = formatCodecLabel(
+              stream.codec_name,
+              stream.avg_frame_rate ?? stream.r_frame_rate,
+            );
+          }
+        } else if (stream.codec_type === "audio" && !ffAudioCodecLabel) {
+          ffAudioCodecLabel = formatCodecLabel(stream.codec_name);
         }
       }
     } catch (err) {
@@ -481,6 +532,15 @@ export async function probeMedia(input: { url: string }): Promise<ProbeResult> {
       }
       // Manifest inspection already validated streams if ffprobe could not infer duration
     }
+
+    const hlsVideoOptions = buildVideoOptionsFromMaxHeight(
+      maxHeight,
+      (cap) => ({
+        sizeBytes: estimateHlsSizeForTier(manifest.variants, cap, durationSec, ffBitrateBps),
+        codecLabel: ffVideoCodecLabel,
+      }),
+      ffVideoCodecLabel,
+    );
 
     return cacheAndReturn({
       originalUrl: input.url,
@@ -493,11 +553,10 @@ export async function probeMedia(input: { url: string }): Promise<ProbeResult> {
       durationSec,
       durationLabel: formatDurationLabel(durationSec),
       thumbnailUrl: null,
+      codecSummary: hlsVideoOptions[0]?.codecLabel ?? ffAudioCodecLabel ?? null,
       options: {
-        video: buildVideoOptionsFromMaxHeight(maxHeight, (cap) =>
-          estimateHlsSizeForTier(manifest.variants, cap, durationSec, ffBitrateBps),
-        ),
-        audio: buildAudioOptions(durationSec),
+        video: hlsVideoOptions,
+        audio: buildAudioOptions(durationSec, undefined, ffAudioCodecLabel),
         text: [],
       },
       engineHint: "ffmpeg",
@@ -557,6 +616,8 @@ export async function probeMedia(input: { url: string }): Promise<ProbeResult> {
     let maxHeight: number | null = null;
     let hasVideo = false;
     let hasSubtitles = false;
+    let ffVideoCodecLabel: string | undefined;
+    let ffAudioCodecLabel: string | undefined;
     for (const stream of ff.streams ?? []) {
       if (stream.codec_type === "video") {
         hasVideo = true;
@@ -566,6 +627,14 @@ export async function probeMedia(input: { url: string }): Promise<ProbeResult> {
         ) {
           maxHeight = stream.height;
         }
+        if (!ffVideoCodecLabel) {
+          ffVideoCodecLabel = formatCodecLabel(
+            stream.codec_name,
+            stream.avg_frame_rate ?? stream.r_frame_rate,
+          );
+        }
+      } else if (stream.codec_type === "audio" && !ffAudioCodecLabel) {
+        ffAudioCodecLabel = formatCodecLabel(stream.codec_name);
       } else if (stream.codec_type === "subtitle") {
         hasSubtitles = true;
       }
@@ -586,9 +655,12 @@ export async function probeMedia(input: { url: string }): Promise<ProbeResult> {
       durationSec,
       durationLabel: formatDurationLabel(durationSec),
       thumbnailUrl: null,
+      codecSummary: (hasVideo ? ffVideoCodecLabel : null) ?? ffAudioCodecLabel ?? null,
       options: {
-        video: hasVideo ? buildVideoOptionsFromMaxHeight(maxHeight, sizeBytes) : [],
-        audio: buildAudioOptions(durationSec, !hasVideo ? sizeBytes : undefined),
+        video: hasVideo
+          ? buildVideoOptionsFromMaxHeight(maxHeight, sizeBytes, ffVideoCodecLabel)
+          : [],
+        audio: buildAudioOptions(durationSec, !hasVideo ? sizeBytes : undefined, ffAudioCodecLabel),
         text: hasSubtitles ? defaultTextOptions() : [],
       },
       engineHint: "aria2",
@@ -741,9 +813,12 @@ export async function probeMedia(input: { url: string }): Promise<ProbeResult> {
   }
 
   const videoOptions = buildVideoOptionsFromMaxHeight(maxHeight, (cap) =>
-    estimateSizeForTier(formats, cap, durationSec),
+    resolveYtdlpTierMeta(formats, cap, durationSec),
   );
-  const audioBytes = estimateAudioBytesFromYtdlp(formats, durationSec);
+  const bestAudioMeta = pickBestYtdlpAudio(formats, durationSec);
+  const topVideoMeta = resolveYtdlpTierMeta(formats, maxHeight ?? 2160, durationSec);
+  const codecSummary =
+    videoOptions[0]?.codecLabel ?? topVideoMeta.codecLabel ?? bestAudioMeta.codecLabel ?? null;
 
   const hasSubtitles =
     Object.keys(payload.subtitles ?? {}).length > 0 ||
@@ -824,9 +899,10 @@ export async function probeMedia(input: { url: string }): Promise<ProbeResult> {
     tags,
     publishedAt,
     resolutionLabel,
+    codecSummary,
     options: {
       video: videoOptions,
-      audio: buildAudioOptions(durationSec, audioBytes),
+      audio: buildAudioOptions(durationSec, bestAudioMeta.sizeBytes, bestAudioMeta.codecLabel),
       text: hasSubtitles ? defaultTextOptions() : [],
     },
     engineHint: "ytdlp",

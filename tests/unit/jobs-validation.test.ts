@@ -388,6 +388,9 @@ describe("job quality & formatId validation", () => {
       const probed = await probeMedia({ url: `http://127.0.0.1:${port}/watch?v=sb` });
       expect(probed.options.video.map((o) => o.id)).toEqual(["720p_mp4"]);
       expect(probed.options.video[0]?.sizeBytes).toBe(5_000_000);
+      expect(probed.options.video[0]?.codecLabel).toBe("H.264");
+      expect(probed.codecSummary).toBe("H.264");
+      expect(probed.options.audio[0]?.codecLabel).toBe("AAC");
     } finally {
       vi.unstubAllEnvs();
       srv.closeAllConnections?.();

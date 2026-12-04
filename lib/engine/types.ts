@@ -22,6 +22,7 @@ export interface FormatOption {
   size: string;
   height?: number;
   formatId?: string;
+  codecLabel?: string;
 }
 
 export interface ProbeResult {
@@ -39,6 +40,9 @@ export interface ProbeResult {
   tags?: string[];
   publishedAt?: string | null;
   resolutionLabel?: string | null;
+  codecSummary?: string | null;
+  partLabel?: string | null;
+  streamCapped?: boolean;
   options: {
     video: FormatOption[];
     audio: FormatOption[];
@@ -185,10 +189,102 @@ export function computeCreditCost(
   }
 }
 
+const CODEC_PREFIX_LABELS: ReadonlyArray<readonly [string, string]> = [
+  ["avc1", "H.264"],
+  ["h264", "H.264"],
+  ["h.264", "H.264"],
+  ["x264", "H.264"],
+  ["hev1", "HEVC"],
+  ["hvc1", "HEVC"],
+  ["hevc", "HEVC"],
+  ["h265", "HEVC"],
+  ["h.265", "HEVC"],
+  ["x265", "HEVC"],
+  ["av01", "AV1"],
+  ["av1", "AV1"],
+  ["vp09", "VP9"],
+  ["vp9", "VP9"],
+  ["vp08", "VP8"],
+  ["vp8", "VP8"],
+  ["mp4v", "MPEG-4"],
+  ["mp4a", "AAC"],
+  ["aac", "AAC"],
+  ["opus", "Opus"],
+  ["mp3", "MP3"],
+  ["flac", "FLAC"],
+  ["vorbis", "Vorbis"],
+  ["ec-3", "E-AC-3"],
+  ["eac3", "E-AC-3"],
+  ["ac-3", "AC-3"],
+  ["ac3", "AC-3"],
+  ["alac", "ALAC"],
+];
+
+/** Parse a numeric FPS value or rational ffprobe frame rate (`"60000/1001"` -> `59.94`). */
+export function parseFrameRateValue(raw?: string | number | null): number | null {
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) && raw > 0 ? raw : null;
+  }
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.includes("/")) {
+    const [numStr, denStr] = trimmed.split("/", 2);
+    const num = Number.parseFloat(numStr ?? "");
+    const den = Number.parseFloat(denStr ?? "");
+    if (Number.isFinite(num) && Number.isFinite(den) && num > 0 && den > 0) {
+      return num / den;
+    }
+    return null;
+  }
+  const val = Number.parseFloat(trimmed);
+  return Number.isFinite(val) && val > 0 ? val : null;
+}
+
+/** Format raw stream codec (and optional high FPS) into a concise human label. */
+export function formatCodecLabel(
+  rawCodec?: string | null,
+  fps?: number | string | null,
+): string | undefined {
+  if (typeof rawCodec !== "string") return undefined;
+  const normalized = rawCodec.trim().toLowerCase();
+  if (!normalized || normalized === "none" || normalized === "images") {
+    return undefined;
+  }
+
+  let label: string | undefined;
+  for (const [prefix, display] of CODEC_PREFIX_LABELS) {
+    if (
+      normalized === prefix ||
+      normalized.startsWith(`${prefix}.`) ||
+      normalized.startsWith(`${prefix}-`) ||
+      normalized.startsWith(`${prefix}_`)
+    ) {
+      label = display;
+      break;
+    }
+  }
+  if (!label) {
+    const base = normalized.split(".")[0]?.trim() ?? "";
+    if (!base || base.length > 10 || !/^[a-z0-9_-]+$/.test(base)) {
+      return undefined;
+    }
+    label = base.toUpperCase();
+  }
+
+  const parsedFps = parseFrameRateValue(fps);
+  const roundedFps = parsedFps ? Math.round(parsedFps) : null;
+  if (roundedFps && roundedFps > 30) {
+    return `${label} · ${roundedFps}fps`;
+  }
+  return label;
+}
+
 /** Build standard audio FormatOptions with bitrate-based size estimates when duration is known. */
 export function buildAudioOptions(
   durationSec?: number | null,
   m4aBytesOverride?: number | null,
+  m4aCodecLabel?: string | null,
 ): FormatOption[] {
   const validDuration =
     typeof durationSec === "number" && Number.isFinite(durationSec) && durationSec > 0
@@ -218,6 +314,7 @@ export function buildAudioOptions(
       cost: computeCreditCost("audio", "m4a", m4aBytes),
       ...(m4aBytes ? { sizeBytes: m4aBytes } : {}),
       size: formatBytes(m4aBytes),
+      codecLabel: m4aCodecLabel?.trim() || "AAC",
     },
     {
       id: "mp3_320k",
@@ -226,6 +323,7 @@ export function buildAudioOptions(
       cost: computeCreditCost("audio", "mp3_320k", mp3Bytes),
       ...(mp3Bytes ? { sizeBytes: mp3Bytes } : {}),
       size: formatBytes(mp3Bytes),
+      codecLabel: "MP3",
     },
   ];
 }

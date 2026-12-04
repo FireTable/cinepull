@@ -20,6 +20,8 @@ export interface FfprobeStream {
   width?: number;
   height?: number;
   bit_rate?: string;
+  r_frame_rate?: string;
+  avg_frame_rate?: string;
 }
 
 export interface FfprobeFormat {
