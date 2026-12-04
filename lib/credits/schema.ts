@@ -41,7 +41,7 @@ export const creditLedger = pgTable(
     ),
     check(
       "credit_ledger_reason_check",
-      sql`${table.reason} IN ('download_precharge', 'download_refund', 'mission_github_star', 'mission_x_follow', 'daily_reset', 'admin_adjust')`,
+      sql`${table.reason} IN ('download_precharge', 'download_refund', 'mission_github_star', 'mission_github_star_comfy_colab_kit', 'mission_github_star_project_xiaochun', 'mission_hd_upgrade', 'mission_x_follow', 'daily_reset', 'admin_adjust')`,
     ),
   ],
 );
@@ -61,7 +61,10 @@ export const userMissions = pgTable(
   },
   (table) => [
     unique("user_missions_user_mission_unique").on(table.userId, table.missionKey),
-    check("user_missions_key_check", sql`${table.missionKey} IN ('github_star', 'x_follow')`),
+    check(
+      "user_missions_key_check",
+      sql`${table.missionKey} IN ('github_star', 'github_star_comfy_colab_kit', 'github_star_project_xiaochun', 'hd_upgrade', 'x_follow')`,
+    ),
     check("user_missions_credits_non_neg", sql`${table.creditsAwarded} >= 0`),
   ],
 );

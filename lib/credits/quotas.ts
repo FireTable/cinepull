@@ -9,11 +9,14 @@ import {
   countActiveJobsInDb,
   getNetSpentForPrechargeUtcDay,
   GUEST_DAILY_LIMIT,
+  HD_UPGRADE_MISSION_KEY,
+  isStarredTierUnlocked,
   nextUtcMidnight,
   prechargeCredits,
   refundCredits,
   resolveEffectiveDailyLimitForUser,
   SIGNED_DAILY_LIMIT,
+  STAR_MISSION_KEYS,
   startOfUtcDay,
 } from "@/lib/credits/ledger";
 import {
@@ -21,6 +24,7 @@ import {
   recordDownloadLog,
   type UserDownloadLogItem,
 } from "@/lib/credits/logs";
+import { resolveStarMissionsConfig, type StarMissionId } from "@/lib/credits/missions";
 import { userMissions } from "@/lib/credits/schema";
 import {
   MediaEngineError,
@@ -99,13 +103,7 @@ async function resolveAuthenticatedActor(
   const cfg = getServerConfig();
   const db = getDb();
 
-  const [starMission] = await db
-    .select({ id: userMissions.id })
-    .from(userMissions)
-    .where(and(eq(userMissions.userId, userRow.id), eq(userMissions.missionKey, "github_star")))
-    .limit(1);
-
-  const hasGithubStar = Boolean(starMission);
+  const hasGithubStar = await isStarredTierUnlocked(db, userRow.id);
   const tier: ActorTier = hasGithubStar ? "starred" : "signed";
 
   if (!cfg.publicMode || userRow.roleId === "admin") {
@@ -263,6 +261,22 @@ export interface ActorLimitsView {
   maxConcurrency: number;
 }
 
+export interface GithubStarMissionItemView {
+  id: StarMissionId;
+  repo: string;
+  completed: boolean;
+  creditsAwarded: number;
+  completedAt: string | null;
+}
+
+export interface HdUpgradeMissionView {
+  completed: boolean;
+  starsCompleted: number;
+  totalStars: number;
+  creditsAwarded: number;
+  completedAt: string | null;
+}
+
 export interface AccountSummary {
   publicMode: boolean;
   authenticated: boolean;
@@ -291,11 +305,8 @@ export interface AccountSummary {
       completedAt: string | null;
       githubLinked: boolean;
     };
-    xFollow: {
-      completed: boolean;
-      creditsAwarded: number;
-      completedAt: string | null;
-    };
+    githubStars: GithubStarMissionItemView[];
+    hdUpgrade: HdUpgradeMissionView;
   };
   recentLogs: UserDownloadLogItem[];
 }
@@ -402,6 +413,8 @@ export async function getAccountSummary(actor: ResolvedActor): Promise<AccountSu
   const limits = await getActorLimits(actor);
   const resetAt = nextUtcMidnight().toISOString();
 
+  const starConfigs = resolveStarMissionsConfig(cfg.githubStarRepo);
+
   if (!actor.userId) {
     return {
       publicMode: cfg.publicMode,
@@ -424,8 +437,17 @@ export async function getAccountSummary(actor: ResolvedActor): Promise<AccountSu
           completedAt: null,
           githubLinked: false,
         },
-        xFollow: {
+        githubStars: starConfigs.map((m) => ({
+          id: m.id,
+          repo: m.repo,
           completed: false,
+          creditsAwarded: 0,
+          completedAt: null,
+        })),
+        hdUpgrade: {
+          completed: false,
+          starsCompleted: 0,
+          totalStars: STAR_MISSION_KEYS.length,
           creditsAwarded: 0,
           completedAt: null,
         },
@@ -445,8 +467,20 @@ export async function getAccountSummary(actor: ResolvedActor): Promise<AccountSu
     .where(and(eq(account.userId, actor.userId), eq(account.providerId, "github")))
     .limit(1);
 
-  const starRow = missions.find((m) => m.missionKey === "github_star");
-  const xRow = missions.find((m) => m.missionKey === "x_follow");
+  const byKey = new Map(missions.map((m) => [m.missionKey, m]));
+  const starRow = byKey.get("github_star");
+  const hdRow = byKey.get(HD_UPGRADE_MISSION_KEY);
+  const githubStars: GithubStarMissionItemView[] = starConfigs.map((m) => {
+    const row = byKey.get(m.missionKey);
+    return {
+      id: m.id,
+      repo: m.repo,
+      completed: Boolean(row),
+      creditsAwarded: row?.creditsAwarded ?? 0,
+      completedAt: row?.completedAt ? row.completedAt.toISOString() : null,
+    };
+  });
+  const starsCompleted = githubStars.filter((s) => s.completed).length;
   const recentLogs = await getUserDownloadLogs(actor.userId, 20);
 
   return {
@@ -479,10 +513,13 @@ export async function getAccountSummary(actor: ResolvedActor): Promise<AccountSu
         completedAt: starRow?.completedAt ? starRow.completedAt.toISOString() : null,
         githubLinked: Boolean(ghAcc?.accessToken),
       },
-      xFollow: {
-        completed: Boolean(xRow),
-        creditsAwarded: xRow?.creditsAwarded ?? 0,
-        completedAt: xRow?.completedAt ? xRow.completedAt.toISOString() : null,
+      githubStars,
+      hdUpgrade: {
+        completed: Boolean(hdRow) || starsCompleted >= STAR_MISSION_KEYS.length,
+        starsCompleted,
+        totalStars: STAR_MISSION_KEYS.length,
+        creditsAwarded: hdRow?.creditsAwarded ?? 0,
+        completedAt: hdRow?.completedAt ? hdRow.completedAt.toISOString() : null,
       },
     },
     recentLogs,

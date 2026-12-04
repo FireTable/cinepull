@@ -155,7 +155,7 @@ CREATE TABLE "credit_ledger" (
 	CONSTRAINT "credit_ledger_idempotency_key_unique" UNIQUE("idempotency_key"),
 	CONSTRAINT "credit_ledger_balance_non_neg" CHECK ("credit_ledger"."balance_after" >= 0),
 	CONSTRAINT "credit_ledger_actor_present" CHECK ("credit_ledger"."user_id" IS NOT NULL OR "credit_ledger"."guest_ip_hash" IS NOT NULL),
-	CONSTRAINT "credit_ledger_reason_check" CHECK ("credit_ledger"."reason" IN ('download_precharge', 'download_refund', 'mission_github_star', 'mission_x_follow', 'daily_reset', 'admin_adjust'))
+	CONSTRAINT "credit_ledger_reason_check" CHECK ("credit_ledger"."reason" IN ('download_precharge', 'download_refund', 'mission_github_star', 'mission_github_star_comfy_colab_kit', 'mission_github_star_project_xiaochun', 'mission_hd_upgrade', 'mission_x_follow', 'daily_reset', 'admin_adjust'))
 );
 --> statement-breakpoint
 CREATE TABLE "download_logs" (
@@ -186,7 +186,7 @@ CREATE TABLE "user_missions" (
 	"metadata" jsonb,
 	"completed_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "user_missions_user_mission_unique" UNIQUE("user_id","mission_key"),
-	CONSTRAINT "user_missions_key_check" CHECK ("user_missions"."mission_key" IN ('github_star', 'x_follow')),
+	CONSTRAINT "user_missions_key_check" CHECK ("user_missions"."mission_key" IN ('github_star', 'github_star_comfy_colab_kit', 'github_star_project_xiaochun', 'hd_upgrade', 'x_follow')),
 	CONSTRAINT "user_missions_credits_non_neg" CHECK ("user_missions"."credits_awarded" >= 0)
 );
 --> statement-breakpoint

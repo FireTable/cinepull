@@ -276,21 +276,41 @@ export async function GET(req: Request): Promise<Response> {
       },
       "/api/missions/github-star": {
         post: {
-          summary: "Verify GitHub Star mission (+10 bonus credits, 6/day, 4K unlock)",
+          summary:
+            "Verify a GitHub Star mission (+1 bonus credit per repo; completing all 3 unlocks 4K & 6/day)",
           security: [{ cookieAuth: [] }],
+          requestBody: {
+            required: false,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    missionId: {
+                      type: "string",
+                      enum: ["cinepull", "comfy_colab_kit", "project_xiaochun"],
+                      default: "cinepull",
+                    },
+                  },
+                },
+              },
+            },
+          },
           responses: {
             "200": { description: "Mission verification result" },
-            "400": { description: "GITHUB_NOT_LINKED or STAR_NOT_FOUND" },
-            "401": { description: "UNAUTHORIZED" },
+            "400": { description: "GITHUB_NOT_LINKED, NOT_STARRED, or INVALID_REQUEST" },
+            "401": { description: "UNAUTHORIZED or LOGTO_REAUTH_REQUIRED" },
           },
         },
       },
-      "/api/missions/x-follow": {
+      "/api/missions/hd-upgrade": {
         post: {
-          summary: `Claim one-time Follow X mission (@${cfg.xHandle}, +5 bonus credits)`,
+          summary:
+            "Claim 4K upgrade milestone (+1 bonus credit, 6/day, 4K unlock after completing all 3 GitHub Star missions)",
           security: [{ cookieAuth: [] }],
           responses: {
-            "200": { description: "Mission claim result" },
+            "200": { description: "4K upgrade mission result" },
+            "400": { description: "PREREQUISITE_NOT_MET" },
             "401": { description: "UNAUTHORIZED" },
           },
         },

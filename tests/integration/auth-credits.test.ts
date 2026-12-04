@@ -25,7 +25,7 @@ import { DELETE as deleteKeyRoute } from "@/app/api/keys/[id]/route";
 import { GET as listKeysRoute, POST as createKeyRoute } from "@/app/api/keys/route";
 import { POST as mcpPostRoute } from "@/app/api/mcp/route";
 import { POST as githubStarMissionRoute } from "@/app/api/missions/github-star/route";
-import { POST as xFollowMissionRoute } from "@/app/api/missions/x-follow/route";
+import { POST as hdUpgradeMissionRoute } from "@/app/api/missions/hd-upgrade/route";
 import { POST as probeRoute } from "@/app/api/probe/route";
 import { POST as transcriptRoute } from "@/app/api/transcript/route";
 import { closeDb, getDb } from "@/db/client";
@@ -634,7 +634,7 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
     expect(typeof authDeleteRoute).toBe("function");
   }, 30_000);
 
-  it("verifies GitHub Star (+10, 6/day, 4K, conc 2) and X Follow (+5) missions idempotently under concurrent calls", async () => {
+  it("verifies 3 GitHub Star missions (+1 each) and 4K upgrade milestone (+1 extra -> +4, 6/day, 4K, conc 2) idempotently", async () => {
     vi.stubEnv("PUBLIC_MODE", "true");
     const db = getDb();
     const { userId, cookies } = await signupVerifyAndSignIn({
@@ -655,7 +655,20 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
       "GITHUB_NOT_LINKED",
     );
 
-    // 2. Linked GitHub account that has not starred yet -> 400 NOT_STARRED
+    // 2. Invalid missionId -> 400 INVALID_REQUEST
+    const invalidMissionRes = await githubStarMissionRoute(
+      new Request("http://127.0.0.1:3000/api/missions/github-star", {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: cookieHeader(cookies) },
+        body: JSON.stringify({ missionId: "unknown_repo" }),
+      }),
+    );
+    expect(invalidMissionRes.status).toBe(400);
+    expect(((await invalidMissionRes.json()) as { error: { code: string } }).error.code).toBe(
+      "INVALID_REQUEST",
+    );
+
+    // 3. Linked GitHub account that has not starred yet -> 400 NOT_STARRED
     await db.insert(account).values({
       id: `acc_gh_${Date.now()}`,
       accountId: "gh_12345",
@@ -675,7 +688,19 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
       "NOT_STARRED",
     );
 
-    // 3. Starred -> concurrent Promise.all awards +10 exactly once
+    // 4. Attempting hd-upgrade before all 3 stars -> 400 PREREQUISITE_NOT_MET
+    const earlyUpgradeRes = await hdUpgradeMissionRoute(
+      new Request("http://127.0.0.1:3000/api/missions/hd-upgrade", {
+        method: "POST",
+        headers: { cookie: cookieHeader(cookies) },
+      }),
+    );
+    expect(earlyUpgradeRes.status).toBe(400);
+    expect(((await earlyUpgradeRes.json()) as { error: { code: string } }).error.code).toBe(
+      "PREREQUISITE_NOT_MET",
+    );
+
+    // 5. Starred -> concurrent Promise.all on #1 ("cinepull") awards +1 exactly once; still signed tier
     starredTokens.add("gh_tok_unstarred");
     const [starA, starB] = await Promise.all([
       githubStarMissionRoute(
@@ -687,43 +712,99 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
       githubStarMissionRoute(
         new Request("http://127.0.0.1:3000/api/missions/github-star", {
           method: "POST",
-          headers: { cookie: cookieHeader(cookies) },
+          headers: { "content-type": "application/json", cookie: cookieHeader(cookies) },
+          body: JSON.stringify({ missionId: "cinepull" }),
         }),
       ),
     ]);
     expect(starA.status).toBe(200);
     expect(starB.status).toBe(200);
     const starBodies = [
-      (await starA.json()) as { creditsAwarded: number; alreadyCompleted: boolean },
-      (await starB.json()) as { creditsAwarded: number; alreadyCompleted: boolean },
+      (await starA.json()) as {
+        creditsAwarded: number;
+        alreadyCompleted: boolean;
+        hdUpgraded: boolean;
+      },
+      (await starB.json()) as {
+        creditsAwarded: number;
+        alreadyCompleted: boolean;
+        hdUpgraded: boolean;
+      },
     ];
-    expect(starBodies.map((b) => b.creditsAwarded).sort((a, b) => a - b)).toEqual([0, 10]);
+    expect(starBodies.map((b) => b.creditsAwarded).sort((a, b) => a - b)).toEqual([0, 1]);
     expect(starBodies.filter((b) => b.alreadyCompleted)).toHaveLength(1);
+    expect(starBodies.every((b) => b.hdUpgraded === false)).toBe(true);
 
-    // 4. X Follow concurrent Promise.all -> +5 exactly once
-    const [xA, xB] = await Promise.all([
-      xFollowMissionRoute(
-        new Request("http://127.0.0.1:3000/api/missions/x-follow", {
-          method: "POST",
-          headers: { cookie: cookieHeader(cookies) },
-        }),
-      ),
-      xFollowMissionRoute(
-        new Request("http://127.0.0.1:3000/api/missions/x-follow", {
-          method: "POST",
-          headers: { cookie: cookieHeader(cookies) },
-        }),
-      ),
-    ]);
-    expect(xA.status).toBe(200);
-    expect(xB.status).toBe(200);
-    const xBodies = [
-      (await xA.json()) as { creditsAwarded: number; alreadyCompleted: boolean },
-      (await xB.json()) as { creditsAwarded: number; alreadyCompleted: boolean },
-    ];
-    expect(xBodies.map((b) => b.creditsAwarded).sort((a, b) => a - b)).toEqual([0, 5]);
+    // 6. Claim #2 ("comfy_colab_kit") -> +1, still signed (2/3)
+    const star2Res = await githubStarMissionRoute(
+      new Request("http://127.0.0.1:3000/api/missions/github-star", {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: cookieHeader(cookies) },
+        body: JSON.stringify({ missionId: "comfy_colab_kit" }),
+      }),
+    );
+    expect(star2Res.status).toBe(200);
+    const star2Body = (await star2Res.json()) as {
+      creditsAwarded: number;
+      bonusCredits: number;
+      dailyLimit: number;
+      maxQuality: string;
+      hdUpgraded: boolean;
+    };
+    expect(star2Body).toMatchObject({
+      creditsAwarded: 1,
+      bonusCredits: 2,
+      dailyLimit: 2,
+      maxQuality: "1080p",
+      hdUpgraded: false,
+    });
 
-    // Verify account summary reflects +15 bonus, 6/day, 4K, concurrency 2
+    // 7. Claim #3 ("project_xiaochun") -> +1 star + +1 hd_upgrade (= +2) and unlocks 4K, 6/day, 2x
+    const star3Res = await githubStarMissionRoute(
+      new Request("http://127.0.0.1:3000/api/missions/github-star", {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: cookieHeader(cookies) },
+        body: JSON.stringify({ missionId: "project_xiaochun" }),
+      }),
+    );
+    expect(star3Res.status).toBe(200);
+    const star3Body = (await star3Res.json()) as {
+      creditsAwarded: number;
+      starCreditsAwarded: number;
+      hdUpgradeAwarded: number;
+      hdUpgraded: boolean;
+      bonusCredits: number;
+      dailyLimit: number;
+      maxQuality: string;
+      maxConcurrency: number;
+    };
+    expect(star3Body).toMatchObject({
+      creditsAwarded: 2,
+      starCreditsAwarded: 1,
+      hdUpgradeAwarded: 1,
+      hdUpgraded: true,
+      bonusCredits: 4,
+      dailyLimit: 6,
+      maxQuality: "4k",
+      maxConcurrency: 2,
+    });
+
+    // Subsequent hd-upgrade call is idempotent (+0)
+    const repeatUpgradeRes = await hdUpgradeMissionRoute(
+      new Request("http://127.0.0.1:3000/api/missions/hd-upgrade", {
+        method: "POST",
+        headers: { cookie: cookieHeader(cookies) },
+      }),
+    );
+    expect(repeatUpgradeRes.status).toBe(200);
+    expect(await repeatUpgradeRes.json()).toMatchObject({
+      completed: true,
+      alreadyCompleted: true,
+      creditsAwarded: 0,
+      bonusCredits: 4,
+    });
+
+    // Verify account summary reflects +4 bonus, 6/day, 4K, concurrency 2, and all 4 missions
     const summaryRes = await getAccountSummaryRoute(
       new Request("http://127.0.0.1:3000/api/account/summary", {
         headers: { cookie: cookieHeader(cookies) },
@@ -738,16 +819,39 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
       maxConcurrency: number;
       missions: {
         githubStar: { completed: boolean };
-        xFollow: { completed: boolean };
+        githubStars: Array<{
+          id: string;
+          repo: string;
+          completed: boolean;
+          creditsAwarded: number;
+        }>;
+        hdUpgrade: {
+          completed: boolean;
+          starsCompleted: number;
+          totalStars: number;
+          creditsAwarded: number;
+        };
       };
     };
     expect(summary.tier).toBe("starred");
     expect(summary.dailyLimit).toBe(6);
-    expect(summary.bonusCredits).toBe(15);
+    expect(summary.bonusCredits).toBe(4);
     expect(summary.maxQuality).toBe("4k");
     expect(summary.maxConcurrency).toBe(2);
     expect(summary.missions.githubStar.completed).toBe(true);
-    expect(summary.missions.xFollow.completed).toBe(true);
+    expect(summary.missions.githubStars.map((s) => ({ id: s.id, completed: s.completed }))).toEqual(
+      [
+        { id: "cinepull", completed: true },
+        { id: "comfy_colab_kit", completed: true },
+        { id: "project_xiaochun", completed: true },
+      ],
+    );
+    expect(summary.missions.hdUpgrade).toMatchObject({
+      completed: true,
+      starsCompleted: 3,
+      totalStars: 3,
+      creditsAwarded: 1,
+    });
   }, 30_000);
 
   it("prevents negative balance under concurrent Promise.all pre-charges and refunds idempotently on job failure", async () => {
@@ -1534,7 +1638,7 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
     expect(terminal?.event).toBe("completed");
   }, 30_000);
 
-  it("does not double-count bonus-paid precharges against a mid-day dailyLimit upgrade (X Follow -> spend >2 -> GitHub Star)", async () => {
+  it("does not double-count bonus-paid precharges against a mid-day dailyLimit upgrade (2 Stars -> spend >2 -> 3rd Star + 4K upgrade)", async () => {
     vi.stubEnv("PUBLIC_MODE", "true");
     const db = getDb();
     const { userId, cookies } = await signupVerifyAndSignIn({
@@ -1543,7 +1647,7 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
       name: "Midday Upgrade User",
     });
 
-    // Link GitHub account so github-star mission can be claimed later
+    // Link GitHub account so github-star missions can be claimed
     starredTokens.add("gho_starred_token");
     await db.insert(account).values({
       id: `acc_midday_${Date.now()}`,
@@ -1553,14 +1657,17 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
       accessToken: "gho_starred_token",
     });
 
-    // 1. Claim X Follow (+5 bonus, dailyLimit=2 -> total=7)
-    const xRes = await xFollowMissionRoute(
-      new Request("http://127.0.0.1:3000/api/missions/x-follow", {
-        method: "POST",
-        headers: { cookie: cookieHeader(cookies) },
-      }),
-    );
-    expect(xRes.status).toBe(200);
+    // 1. Claim first 2 GitHub Stars (+2 bonus, dailyLimit=2 -> total=4)
+    for (const missionId of ["cinepull", "comfy_colab_kit"] as const) {
+      const r = await githubStarMissionRoute(
+        new Request("http://127.0.0.1:3000/api/missions/github-star", {
+          method: "POST",
+          headers: { "content-type": "application/json", cookie: cookieHeader(cookies) },
+          body: JSON.stringify({ missionId }),
+        }),
+      );
+      expect(r.status).toBe(200);
+    }
 
     const actor: ResolvedActor = {
       type: "user",
@@ -1572,7 +1679,7 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
       maxConcurrency: 1,
     };
 
-    // 2. Spend 4 credits (2 from daily + 2 from bonus -> bonusCredits=3, totalRemaining=3)
+    // 2. Spend 3 credits (2 from daily + 1 from bonus -> bonusCredits=1, totalRemaining=1)
     const job1 = generateJobId();
     createdJobIds.push(job1);
     await db.insert(jobs).values({
@@ -1588,45 +1695,46 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
       quality: "1080p_mp4",
       formatLabel: "1080p MP4",
       status: "completed",
-      creditCost: 4,
+      creditCost: 3,
       hmacNonce: generateNonce(),
       expiresAt: new Date(Date.now() + 3600_000),
     });
     const charge1 = await db.transaction(async (tx) => {
       await acquireActorLock(tx, actor);
-      return prechargeCredits(tx, actor, 4, job1);
+      return prechargeCredits(tx, actor, 3, job1);
     });
-    expect(charge1).toMatchObject({ ok: true, creditCost: 4, balanceAfter: 3 });
+    expect(charge1).toMatchObject({ ok: true, creditCost: 3, balanceAfter: 1 });
 
-    // 3. Claim GitHub Star mid-day (+10 bonus -> 13, dailyLimit 2 -> 6)
+    // 3. Claim 3rd GitHub Star mid-day (+1 star + +1 hd_upgrade = +2 bonus -> 3, dailyLimit 2 -> 6)
     const starRes = await githubStarMissionRoute(
       new Request("http://127.0.0.1:3000/api/missions/github-star", {
         method: "POST",
-        headers: { cookie: cookieHeader(cookies) },
+        headers: { "content-type": "application/json", cookie: cookieHeader(cookies) },
+        body: JSON.stringify({ missionId: "project_xiaochun" }),
       }),
     );
     expect(starRes.status).toBe(200);
 
-    // 4. Verify dailyUsed=2, dailyRemaining=4, bonusCredits=13, totalRemaining=17 (never 15!)
+    // 4. Verify dailyUsed=2, dailyRemaining=4, bonusCredits=3, totalRemaining=7 (never 6!)
     const limitsAfterStar = await getActorLimits(actor);
     expect(limitsAfterStar).toMatchObject({
       dailyLimit: 6,
       dailyUsed: 2,
       dailyRemaining: 4,
-      bonusCredits: 13,
-      totalRemaining: 17,
+      bonusCredits: 3,
+      totalRemaining: 7,
     });
 
-    // 5. Refunding job1 same-day restores 2 to bonus (15) and 2 to daily (dailyRemaining=6, total=21)
+    // 5. Refunding job1 same-day restores 1 to bonus (4) and 2 to daily (dailyRemaining=6, total=10)
     const refund1 = await refundCredits(job1);
-    expect(refund1).toEqual({ refunded: true, amount: 4, toBonus: 2 });
+    expect(refund1).toEqual({ refunded: true, amount: 3, toBonus: 1 });
     const limitsAfterRefund = await getActorLimits(actor);
     expect(limitsAfterRefund).toMatchObject({
       dailyLimit: 6,
       dailyUsed: 0,
       dailyRemaining: 6,
-      bonusCredits: 15,
-      totalRemaining: 21,
+      bonusCredits: 4,
+      totalRemaining: 10,
     });
   }, 30_000);
 
@@ -1775,13 +1883,19 @@ describe("M3 Auth, Credits, Missions, Turnstile, 4D Rate Limits & Admin Integrat
       userId: starredSession.userId,
       accessToken: ghTok,
     });
-    const starRes = await githubStarMissionRoute(
-      new Request("http://127.0.0.1:3000/api/missions/github-star", {
-        method: "POST",
-        headers: { cookie: cookieHeader(starredSession.cookies) },
-      }),
-    );
-    expect(starRes.status).toBe(200);
+    for (const missionId of ["cinepull", "comfy_colab_kit", "project_xiaochun"] as const) {
+      const starRes = await githubStarMissionRoute(
+        new Request("http://127.0.0.1:3000/api/missions/github-star", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            cookie: cookieHeader(starredSession.cookies),
+          },
+          body: JSON.stringify({ missionId }),
+        }),
+      );
+      expect(starRes.status).toBe(200);
+    }
 
     const fourKCustomRes = await createJobRoute(
       new Request(`${baseUrl}/api/jobs`, {

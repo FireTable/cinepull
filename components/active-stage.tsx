@@ -171,7 +171,7 @@ export function ActiveStage({
       ? t("cta.saved")
       : `${t("cta.save")} ${selectedOption?.name ?? ""} · ${doneSizeLabel || selectedOption?.size || "—"}`;
   } else if (selectedOption) {
-    ctaLeftText = `${t("cta.download")} ${selectedOption.name} · ${selectedOption.cost} ${t("cr")}`;
+    ctaLeftText = `${t("cta.download")} ${selectedOption.name}`;
   }
 
   const expiryDisplay = copiedNotice
@@ -327,9 +327,6 @@ export function ActiveStage({
                 </button>
               ))}
             </div>
-          </div>
-
-          <div className="stage-actions">
             <div ref={qualityAnchorRef} className="quality-anchor">
               <button
                 id="qualityToggleBtn"
@@ -384,27 +381,30 @@ export function ActiveStage({
                 })}
               </div>
             </div>
-
-            <button
-              id="pullCta"
-              className="sweep-cta"
-              type="button"
-              data-state={ctaState}
-              disabled={!selectedOption}
-              style={{ "--prog-ratio": String(progRatio) } as CSSProperties}
-              onClick={onPullClick}
-            >
-              <span className="cta-wash" aria-hidden="true" />
-              <span className="cta-content">
-                <span id="ctaLeft" className="tabular">
-                  {ctaLeftText}
-                </span>
-                <span id="ctaRight" className="cta-pct tabular" hidden={ctaState !== "pulling"}>
-                  {clampedPct}%
-                </span>
-              </span>
-            </button>
           </div>
+
+          <button
+            id="pullCta"
+            className="sweep-cta"
+            type="button"
+            data-state={ctaState}
+            disabled={!selectedOption}
+            style={{ "--prog-ratio": String(progRatio) } as CSSProperties}
+            onClick={onPullClick}
+          >
+            <span className="cta-wash" aria-hidden="true" />
+            <span className="cta-content">
+              <span id="ctaLeft" className="tabular">
+                {ctaLeftText}
+              </span>
+              <span className="cta-cost tabular" hidden={ctaState !== "idle" || !selectedOption}>
+                {selectedOption ? `${selectedOption.cost} ${t("cr")}` : ""}
+              </span>
+              <span id="ctaRight" className="cta-pct tabular" hidden={ctaState !== "pulling"}>
+                {clampedPct}%
+              </span>
+            </span>
+          </button>
 
           <div className="stage-foot stagger-4" hidden={ctaState === "idle"}>
             <span id="expiryText" className="tabular">

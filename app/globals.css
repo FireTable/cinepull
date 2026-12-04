@@ -13,6 +13,12 @@
   --focus-outline: rgb(17 17 20 / 0.65);
   --cta-bg: #111114;
   --cta-ink: #f7f6f2;
+  --pull-cta-bg: #181920;
+  --pull-cta-border: #181920;
+  --pull-cta-ink: var(--cta-ink);
+  --pull-cta-inset: transparent;
+  --pull-cta-bg-hover: #262833;
+  --pull-cta-border-hover: #262833;
   --pull-bg: rgb(255 255 255 / 0.88);
   --wash-start: rgb(92 114 214 / 0.16);
   --wash-end: rgb(218 134 96 / 0.24);
@@ -70,6 +76,12 @@
     --focus-outline: rgb(244 242 237 / 0.72);
     --cta-bg: #f4f2ed;
     --cta-ink: #0a0a0e;
+    --pull-cta-bg: color-mix(in oklab, var(--ink) 12%, var(--surface));
+    --pull-cta-border: color-mix(in oklab, var(--ink) 22%, transparent);
+    --pull-cta-ink: var(--ink);
+    --pull-cta-inset: rgb(255 255 255 / 0.08);
+    --pull-cta-bg-hover: color-mix(in oklab, var(--ink) 17%, var(--surface));
+    --pull-cta-border-hover: color-mix(in oklab, var(--ink) 28%, transparent);
     --pull-bg: rgb(20 21 28 / 0.88);
     --wash-start: rgb(102 128 245 / 0.34);
     --wash-end: rgb(232 174 132 / 0.34);
@@ -99,6 +111,12 @@
   --focus-outline: rgb(244 242 237 / 0.72);
   --cta-bg: #f4f2ed;
   --cta-ink: #0a0a0e;
+  --pull-cta-bg: color-mix(in oklab, var(--ink) 12%, var(--surface));
+  --pull-cta-border: color-mix(in oklab, var(--ink) 22%, transparent);
+  --pull-cta-ink: var(--ink);
+  --pull-cta-inset: rgb(255 255 255 / 0.08);
+  --pull-cta-bg-hover: color-mix(in oklab, var(--ink) 17%, var(--surface));
+  --pull-cta-border-hover: color-mix(in oklab, var(--ink) 28%, transparent);
   --pull-bg: rgb(20 21 28 / 0.88);
   --wash-start: rgb(102 128 245 / 0.34);
   --wash-end: rgb(232 174 132 / 0.34);
@@ -128,6 +146,12 @@
     --focus-outline: light-dark(rgb(17 17 20 / 0.65), rgb(244 242 237 / 0.72));
     --cta-bg: light-dark(#111114, #f4f2ed);
     --cta-ink: light-dark(#f7f6f2, #0a0a0e);
+    --pull-cta-bg: light-dark(#181920, color-mix(in oklab, var(--ink) 12%, var(--surface)));
+    --pull-cta-border: light-dark(#181920, color-mix(in oklab, var(--ink) 22%, transparent));
+    --pull-cta-ink: light-dark(#f7f6f2, #f4f2ed);
+    --pull-cta-inset: light-dark(transparent, rgb(255 255 255 / 0.08));
+    --pull-cta-bg-hover: light-dark(#262833, color-mix(in oklab, var(--ink) 17%, var(--surface)));
+    --pull-cta-border-hover: light-dark(#262833, color-mix(in oklab, var(--ink) 28%, transparent));
     --pull-bg: light-dark(rgb(255 255 255 / 0.88), rgb(20 21 28 / 0.88));
     --wash-start: light-dark(rgb(92 114 214 / 0.16), rgb(102 128 245 / 0.34));
     --wash-end: light-dark(rgb(218 134 96 / 0.24), rgb(232 174 132 / 0.34));
@@ -478,9 +502,13 @@ body {
   align-items: center;
   justify-content: center;
   gap: 1.75rem;
-  transition-property: padding-top;
+  transition-property: padding-top, padding-bottom;
   transition-duration: 220ms;
   transition-timing-function: var(--ease);
+}
+
+.workspace:not([data-active="true"]) {
+  padding-bottom: clamp(4.5rem, 12vh, 8.5rem);
 }
 
 .workspace[data-active="true"] {
@@ -749,6 +777,42 @@ h1 {
   to {
     transform: rotate(360deg);
   }
+}
+
+/* UI chrome & controls non-selectable; content & copyable text remain selectable */
+.topbar,
+.hero-head,
+.platforms-row,
+.platform-glyph,
+.cmd-clear,
+.cmd-submit,
+button,
+.mode-tabs,
+.underline-tabs,
+.duration-badge,
+.stage-foot,
+.site-footer,
+.entitlements-strip,
+.mission-lead,
+.reward-metrics {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+input,
+textarea,
+#stageTitle,
+.stage-desc,
+.stage-tags,
+.stage-meta-line,
+.code-line,
+code,
+#accountTitle,
+.dialog-email,
+.inline-alert,
+.tier-table {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 @supports not (scrollbar-color: auto) {
@@ -1040,29 +1104,25 @@ h1 {
   padding: 0.125rem 0.25rem 0.125rem 0;
   display: flex;
   flex-direction: column;
-  justify-content: flex-start;
-  gap: 0.75rem;
+  justify-content: space-between;
+  gap: 0.6875rem;
   min-width: 0;
 }
 
-/* Top hairline bar: mode tabs */
+/* Top hairline bar: mode tabs left, active format selector right */
 .stage-bar {
   position: relative;
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
   border-bottom: 1px solid var(--seam);
-}
-
-.stage-actions {
-  display: flex;
-  align-items: stretch;
-  gap: 0.625rem;
 }
 
 .quality-anchor {
   position: relative;
   display: flex;
-  flex: none;
+  align-items: center;
 }
 
 .mode-tabs {
@@ -1096,29 +1156,23 @@ h1 {
 
 .quality-trigger {
   anchor-name: --quality-trigger;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.25rem;
-  min-height: 2.875rem;
-  padding: 0 0.875rem;
-  border: 1px solid var(--seam-strong);
-  border-radius: var(--r-md);
-  background: var(--surface);
-  color: var(--ink);
+  border: 0;
+  padding: 0.25rem 0 0.625rem;
+  margin-bottom: -1px;
+  border-bottom: 1.5px solid transparent;
+  background: transparent;
+  color: var(--muted);
   font-family: inherit;
   font-size: var(--text-sm);
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
-  transition-property: color, border-color, background-color;
+  transition-property: color;
   transition-duration: 160ms;
-  transition-timing-function: var(--ease);
 }
 
 .quality-trigger[aria-expanded="true"] {
-  border-color: var(--focus-border);
-  background: var(--glass-strong);
+  color: var(--ink);
 }
 
 .quality-trigger:disabled {
@@ -1127,26 +1181,23 @@ h1 {
 }
 
 @media (hover: hover) {
-  .mode-tab:hover {
-    color: var(--ink);
-  }
+  .mode-tab:hover,
   .quality-trigger:not(:disabled):hover {
-    border-color: var(--focus-border);
-    background: var(--glass-strong);
+    color: var(--ink);
   }
 }
 
 /* Non-slicing Primary CTA + Silk Spectrum Progress Fill */
 .sweep-cta {
   position: relative;
-  flex: 1 1 auto;
-  min-width: 0;
+  width: 100%;
   min-height: 2.875rem;
-  padding: 0 1.125rem;
-  border: 1px solid var(--cta-bg);
+  padding: 0 1.25rem;
+  border: 1px solid var(--pull-cta-border);
   border-radius: var(--r-md);
-  background: var(--cta-bg);
-  color: var(--cta-ink);
+  background: var(--pull-cta-bg);
+  color: var(--pull-cta-ink);
+  box-shadow: inset 0 1px 0 var(--pull-cta-inset);
   font-family: inherit;
   font-size: var(--text-base);
   font-weight: 600;
@@ -1155,9 +1206,16 @@ h1 {
   display: flex;
   align-items: center;
   justify-content: center;
-  transition-property: transform, background-color, border-color, color;
+  transition-property: transform, background-color, border-color, color, box-shadow;
   transition-duration: 200ms;
   transition-timing-function: var(--ease);
+}
+
+@media (hover: hover) {
+  .sweep-cta[data-state="idle"]:not(:disabled):hover {
+    background: var(--pull-cta-bg-hover);
+    border-color: var(--pull-cta-border-hover);
+  }
 }
 
 .sweep-cta:disabled {
@@ -1169,6 +1227,7 @@ h1 {
   background: var(--pull-bg);
   color: var(--ink);
   border-color: var(--seam-strong);
+  box-shadow: none;
   cursor: default;
 }
 
@@ -1176,6 +1235,7 @@ h1 {
   background: var(--success);
   border-color: var(--success);
   color: #ffffff;
+  box-shadow: none;
 }
 
 .cta-wash {
@@ -1206,8 +1266,21 @@ h1 {
   gap: 0.75rem;
 }
 
+.sweep-cta[data-state="idle"]:not(:disabled) .cta-content,
 .sweep-cta[data-state="pulling"] .cta-content {
   justify-content: space-between;
+}
+
+.cta-cost {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  opacity: 0.72;
+  flex: none;
+  white-space: nowrap;
+}
+
+.cta-cost[hidden] {
+  display: none;
 }
 
 .cta-pct {
@@ -1264,7 +1337,7 @@ h1 {
     position-anchor: --quality-trigger;
     inset: auto;
     margin: 0.375rem 0 0;
-    position-area: block-end span-inline-end;
+    position-area: block-end span-inline-start;
     position-try-fallbacks:
       flip-block,
       flip-inline,
@@ -1276,7 +1349,7 @@ h1 {
   .quality-drawer {
     position: absolute;
     top: calc(100% + 0.375rem);
-    left: 0;
+    right: 0;
   }
 }
 
@@ -2197,6 +2270,9 @@ dialog.account-dialog::backdrop {
     padding: 1.25rem 1rem 0.75rem;
     gap: 1rem;
   }
+  .workspace:not([data-active="true"]) {
+    padding-bottom: clamp(2.5rem, 8vh, 5rem);
+  }
   .workspace[data-active="true"] {
     padding-top: 0.625rem;
     padding-bottom: 0.5rem;
@@ -2231,15 +2307,11 @@ dialog.account-dialog::backdrop {
     padding-top: 0.5rem;
   }
   .sweep-cta,
-  .oauth-btn,
-  .quality-trigger {
+  .oauth-btn {
     min-height: 2.875rem;
   }
   .sweep-cta {
-    padding: 0.375rem 0.875rem;
-  }
-  .quality-trigger {
-    padding: 0 0.75rem;
+    padding: 0.375rem 1rem;
   }
   .cta-content {
     flex-wrap: wrap;
@@ -2284,6 +2356,42 @@ dialog.account-dialog::backdrop {
   .mission-row > .row-status-muted {
     margin-left: 3.375rem;
   }
+}
+
+/* UI chrome & controls non-selectable; content & copyable text remain selectable */
+.topbar,
+.hero-head,
+.platforms-row,
+.platform-glyph,
+.cmd-clear,
+.cmd-submit,
+button,
+.mode-tabs,
+.underline-tabs,
+.duration-badge,
+.stage-foot,
+.site-footer,
+.entitlements-strip,
+.mission-lead,
+.reward-metrics {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+input,
+textarea,
+#stageTitle,
+.stage-desc,
+.stage-tags,
+.stage-meta-line,
+.code-line,
+code,
+#accountTitle,
+.dialog-email,
+.inline-alert,
+.tier-table {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 @supports not (scrollbar-color: auto) {

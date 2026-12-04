@@ -84,7 +84,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   const publicConfig = getPublicClientConfig();
   const serializedConfig = JSON.stringify(publicConfig).replace(/</g, "\\u003c");
 
-  const bootstrapScript = `(()=>{window.__CONFIG__=${serializedConfig};try{var params=new URLSearchParams(location.search);var p=params.get("theme");var val="light dark";if(p==="light"||p==="dark"){val=p;}else{var stored=localStorage.getItem("cinepull:color-scheme");if(stored==="light"||stored==="dark"){val=stored;}}var meta=document.querySelector('meta[name="color-scheme"]');if(meta){meta.content=val;}var l=params.get("lang")||localStorage.getItem("cinepull:lang");if(l){var c=l.trim().toLowerCase().replace(/_/g,"-");if(c==="zh"||c.indexOf("zh-")===0){document.documentElement.lang="zh-CN";}else if(c==="ja"||c==="jp"||c.indexOf("ja-")===0){document.documentElement.lang="ja";}else if(c==="ko"||c==="kr"||c.indexOf("ko-")===0){document.documentElement.lang="ko";}else if(c==="en"||c.indexOf("en-")===0){document.documentElement.lang="en";}}}catch(e){}})();`;
+  const bootstrapScript = `(()=>{window.__CONFIG__=${serializedConfig};try{var params=new URLSearchParams(location.search);var p=params.get("theme");var val="light dark";if(p==="light"||p==="dark"){val=p;}else{var stored=localStorage.getItem("cinepull:color-scheme");if(stored==="light"||stored==="dark"){val=stored;}}var meta=document.querySelector('meta[name="color-scheme"]');if(!meta){meta=document.createElement("meta");meta.name="color-scheme";document.head.prepend(meta);}meta.content=val;var l=params.get("lang")||localStorage.getItem("cinepull:lang");if(l){var c=l.trim().toLowerCase().replace(/_/g,"-");if(c==="zh"||c.indexOf("zh-")===0){document.documentElement.lang="zh-CN";}else if(c==="ja"||c==="jp"||c.indexOf("ja-")===0){document.documentElement.lang="ja";}else if(c==="ko"||c==="kr"||c.indexOf("ko-")===0){document.documentElement.lang="ko";}else if(c==="en"||c.indexOf("en-")===0){document.documentElement.lang="en";}}}catch(e){}})();`;
 
   return (
     <html
@@ -93,7 +93,6 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
       suppressHydrationWarning
     >
       <head>
-        <meta name="color-scheme" content="light dark" suppressHydrationWarning />
         <script dangerouslySetInnerHTML={{ __html: bootstrapScript }} />
         <link rel="icon" href={FAVICON_HREF} />
       </head>

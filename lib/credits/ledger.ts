@@ -12,6 +12,34 @@ export const GUEST_DAILY_LIMIT = 1;
 export const SIGNED_DAILY_LIMIT = 2;
 export const STARRED_DAILY_LIMIT = 6;
 
+export const STAR_MISSION_KEYS = [
+  "github_star",
+  "github_star_comfy_colab_kit",
+  "github_star_project_xiaochun",
+] as const;
+export const HD_UPGRADE_MISSION_KEY = "hd_upgrade" as const;
+
+export function hasHdUnlockFromMissionKeys(keys: Iterable<string>): boolean {
+  const keySet = keys instanceof Set ? keys : new Set(keys);
+  if (keySet.has(HD_UPGRADE_MISSION_KEY)) {
+    return true;
+  }
+  return STAR_MISSION_KEYS.every((k) => keySet.has(k));
+}
+
+export async function isStarredTierUnlocked(dbLike: DbLike, userId: string): Promise<boolean> {
+  const rows = await dbLike
+    .select({ missionKey: userMissions.missionKey })
+    .from(userMissions)
+    .where(
+      and(
+        eq(userMissions.userId, userId),
+        inArray(userMissions.missionKey, [...STAR_MISSION_KEYS, HD_UPGRADE_MISSION_KEY]),
+      ),
+    );
+  return hasHdUnlockFromMissionKeys(rows.map((r) => r.missionKey));
+}
+
 export const ACTIVE_JOB_STATUSES = [
   "queued",
   "probing",
@@ -355,13 +383,7 @@ export async function resolveEffectiveDailyLimitForUser(
     return Math.max(0, userRow.dailyLimitOverride);
   }
 
-  const [starMission] = await dbLike
-    .select({ id: userMissions.id })
-    .from(userMissions)
-    .where(and(eq(userMissions.userId, userRow.id), eq(userMissions.missionKey, "github_star")))
-    .limit(1);
-
-  if (starMission) {
+  if (await isStarredTierUnlocked(dbLike, userRow.id)) {
     return STARRED_DAILY_LIMIT;
   }
 

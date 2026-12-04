@@ -26,6 +26,11 @@ function attachErrorCollector(page: Page): string[] {
   return errors;
 }
 
+async function selectLang(page: Page, lang: "en" | "zh-CN" | "ja" | "ko") {
+  await page.locator("#langToggle").click();
+  await page.locator(`#langMenu button[data-lang="${lang}"]`).click();
+}
+
 test.describe("Cinepull M4 v3d UI & E2E", () => {
   let fixtures: E2EFixtureEnv;
 
@@ -219,11 +224,11 @@ test.describe("Cinepull M4 v3d UI & E2E", () => {
       expect(washCheck).toContain("linear-gradient");
 
       // Toggle lang to zh-CN while pulling -> preserves pulling state
-      await page.locator("#langToggle").click();
+      await selectLang(page, "zh-CN");
       await expect(page.locator("#pullCta")).toHaveAttribute("data-state", "pulling");
       await expect(page.locator("#ctaLeft")).toContainText("正在拉取");
       await expect(page.locator("#ctaLeft")).not.toContainText("Starting");
-      await page.locator("#langToggle").click();
+      await selectLang(page, "en");
 
       // Wait for completion -> Save -> download
       await expect(page.locator("#pullCta")).toHaveAttribute("data-state", "done", {
@@ -303,7 +308,7 @@ test.describe("Cinepull M4 v3d UI & E2E", () => {
       // Toggle theme & lang and verify persistence across reload
       await page.goto(server.baseUrl, { waitUntil: "networkidle" });
       await page.locator("#themeToggle").click();
-      await page.locator("#langToggle").click();
+      await selectLang(page, "zh-CN");
       await page.reload({ waitUntil: "networkidle" });
       await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
       const schemeAfterReload = await page
@@ -328,7 +333,7 @@ test.describe("Cinepull M4 v3d UI & E2E", () => {
       for (const targetLang of ["en", "zh-CN"] as const) {
         const currentLang = await page.locator("html").getAttribute("lang");
         if (currentLang !== targetLang) {
-          await page.locator("#langToggle").click();
+          await selectLang(page, targetLang);
         }
         const mobileMetrics = await page.evaluate(() => ({
           scrollWidth: document.documentElement.scrollWidth,
@@ -654,24 +659,13 @@ test.describe("Cinepull M4 v3d UI & E2E", () => {
       await expect(page.locator("#accountView")).toBeVisible();
       await expect(page.locator("#authView")).toBeHidden();
 
-      // Claim X Follow and GitHub Star missions via same-tick double-clicks -> only 1 POST each
-      let xMissionPosts = 0;
+      // Claim all 3 GitHub Star missions (with same-tick double-click dedup on #starMissionBtn) -> unlocks 4K +4 bonus
       let starMissionPosts = 0;
       page.on("request", (req) => {
-        if (req.method() === "POST" && req.url().endsWith("/api/missions/x-follow")) {
-          xMissionPosts += 1;
-        } else if (req.method() === "POST" && req.url().endsWith("/api/missions/github-star")) {
+        if (req.method() === "POST" && req.url().endsWith("/api/missions/github-star")) {
           starMissionPosts += 1;
         }
       });
-
-      await page.evaluate(() => {
-        const btn = document.getElementById("xMissionBtn") as HTMLButtonElement;
-        btn.click();
-        btn.click();
-      });
-      await expect(page.locator("#xMissionBtn")).toHaveAttribute("data-done", "true");
-      expect(xMissionPosts).toBe(1);
 
       await page.evaluate(() => {
         const btn = document.getElementById("starMissionBtn") as HTMLButtonElement;
@@ -680,7 +674,21 @@ test.describe("Cinepull M4 v3d UI & E2E", () => {
       });
       await expect(page.locator("#starMissionBtn")).toHaveAttribute("data-done", "true");
       expect(starMissionPosts).toBe(1);
+
+      await page.locator('[data-mission="comfy_colab_kit"]').click();
+      await expect(page.locator('[data-mission="comfy_colab_kit"]')).toHaveAttribute(
+        "data-done",
+        "true",
+      );
+
+      await page.locator('[data-mission="project_xiaochun"]').click();
+      await expect(page.locator('[data-mission="project_xiaochun"]')).toHaveAttribute(
+        "data-done",
+        "true",
+      );
+      await expect(page.locator("#hdUpgradeBtn")).toHaveAttribute("data-done", "true");
       await expect(page.locator("#accountSub")).toContainText("4K UHD");
+      await expect(page.locator("#accountSub")).toContainText("(6+4)");
 
       // Agent & API tab -> create cp_live_ key
       await page.locator('.u-tab[data-panel="agent"]').click();

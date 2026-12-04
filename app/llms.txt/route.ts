@@ -68,8 +68,7 @@ export async function GET(req: Request): Promise<Response> {
 - Tiers:
   - Guest: 1 credit/day per IP, up to 720p + audio + transcripts
   - Signed-in: 2 credits/day, up to 1080p + API keys (\`cp_live_...\`)
-  - GitHub Star (${cfg.githubStarRepo}): +10 one-time bonus, 6 credits/day, 4K unlocked, concurrency 2
-  - Follow X (@${cfg.xHandle}): +5 one-time bonus credits
+  - GitHub Star missions (${cfg.githubStarRepo}, FireTable/comfy-colab-kit, FireTable/project-xiaochun): +1 bonus credit each; completing all 3 triggers the 4K upgrade milestone (+1 extra bonus -> +4 total, 6 credits/day, 4K unlocked, concurrency 2)
 
 ## Discovery & Documentation
 - MCP Discovery Card: ${origin}/.well-known/mcp.json

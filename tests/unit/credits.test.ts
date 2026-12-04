@@ -8,10 +8,17 @@ import {
   computePrechargeSplit,
   computeRefundSplit,
   GUEST_DAILY_LIMIT,
+  hasHdUnlockFromMissionKeys,
   SIGNED_DAILY_LIMIT,
   STARRED_DAILY_LIMIT,
 } from "@/lib/credits/ledger";
-import { GITHUB_STAR_BONUS, X_FOLLOW_BONUS } from "@/lib/credits/missions";
+import {
+  GITHUB_STAR_BONUS,
+  HD_UPGRADE_BONUS,
+  isValidStarMissionId,
+  STAR_MISSIONS,
+  STAR_REPO_BONUS,
+} from "@/lib/credits/missions";
 import { sendVerificationEmail } from "@/lib/email/send-verification";
 import { buildAudioOptions, computeCreditCost } from "@/lib/engine/types";
 import { getPublicClientConfig, getServerConfig } from "@/lib/env";
@@ -100,8 +107,28 @@ describe("M3 credits, quotas, rate-limiter, turnstile & email unit tests", () =>
     expect(GUEST_DAILY_LIMIT).toBe(1);
     expect(SIGNED_DAILY_LIMIT).toBe(2);
     expect(STARRED_DAILY_LIMIT).toBe(6);
-    expect(GITHUB_STAR_BONUS).toBe(10);
-    expect(X_FOLLOW_BONUS).toBe(5);
+    expect(STAR_REPO_BONUS).toBe(1);
+    expect(GITHUB_STAR_BONUS).toBe(1);
+    expect(HD_UPGRADE_BONUS).toBe(1);
+    expect(STAR_MISSIONS.map((m) => m.id)).toEqual([
+      "cinepull",
+      "comfy_colab_kit",
+      "project_xiaochun",
+    ]);
+    expect(isValidStarMissionId("cinepull")).toBe(true);
+    expect(isValidStarMissionId("comfy_colab_kit")).toBe(true);
+    expect(isValidStarMissionId("project_xiaochun")).toBe(true);
+    expect(isValidStarMissionId("x_follow")).toBe(false);
+    expect(hasHdUnlockFromMissionKeys(["github_star"])).toBe(false);
+    expect(hasHdUnlockFromMissionKeys(["github_star", "github_star_comfy_colab_kit"])).toBe(false);
+    expect(
+      hasHdUnlockFromMissionKeys([
+        "github_star",
+        "github_star_comfy_colab_kit",
+        "github_star_project_xiaochun",
+      ]),
+    ).toBe(true);
+    expect(hasHdUnlockFromMissionKeys(["hd_upgrade"])).toBe(true);
 
     const MIB = 1024 * 1024;
     const GIB = 1024 * MIB;

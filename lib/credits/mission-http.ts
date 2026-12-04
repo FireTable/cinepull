@@ -1,15 +1,13 @@
 import { NextResponse } from "next/server";
 
-import { withAuth } from "@/lib/auth/with-auth";
-import { claimXFollowMission } from "@/lib/credits/missions";
 import { MediaEngineError } from "@/lib/engine/types";
 
-export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
-
-export const POST = withAuth(async (_req, ctx) => {
+export async function runMissionPost<T>(
+  action: () => Promise<T>,
+  fallbackMessage: string,
+): Promise<Response> {
   try {
-    const result = await claimXFollowMission(ctx.user.id);
+    const result = await action();
     return NextResponse.json(result, {
       status: 200,
       headers: { "cache-control": "no-store" },
@@ -25,10 +23,10 @@ export const POST = withAuth(async (_req, ctx) => {
       {
         error: {
           code: "MISSION_FAILED",
-          message: err instanceof Error ? err.message : "Failed to claim X follow mission",
+          message: err instanceof Error ? err.message : fallbackMessage,
         },
       },
       { status: 500 },
     );
   }
-});
+}

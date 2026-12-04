@@ -1,23 +1,79 @@
 import { randomBytes } from "node:crypto";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 
 import { getDb } from "@/db/client";
 import { account, user } from "@/lib/auth/schema";
 import {
   getNetSpentForPrechargeUtcDay,
+  HD_UPGRADE_MISSION_KEY,
+  isStarredTierUnlocked,
   resolveEffectiveDailyLimitForUser,
+  STAR_MISSION_KEYS,
   STARRED_DAILY_LIMIT,
   startOfUtcDay,
 } from "@/lib/credits/ledger";
 import { creditLedger, userMissions } from "@/lib/credits/schema";
 import { MediaEngineError } from "@/lib/engine/types";
 import { getServerConfig } from "@/lib/env";
+import type { DbTransaction } from "@/lib/jobs/quota-hook";
 
-export const GITHUB_STAR_BONUS = 10;
-export const X_FOLLOW_BONUS = 5;
+export const STAR_REPO_BONUS = 1;
+export const GITHUB_STAR_BONUS = STAR_REPO_BONUS;
+export const HD_UPGRADE_BONUS = 1;
 
-export interface GithubStarMissionResult {
+export type StarMissionId = "cinepull" | "comfy_colab_kit" | "project_xiaochun";
+
+export interface StarMissionDefinition {
+  id: StarMissionId;
+  missionKey: (typeof STAR_MISSION_KEYS)[number];
+  defaultRepo: string;
+  ledgerReason:
+    | "mission_github_star"
+    | "mission_github_star_comfy_colab_kit"
+    | "mission_github_star_project_xiaochun";
+}
+
+export const STAR_MISSIONS: readonly StarMissionDefinition[] = [
+  {
+    id: "cinepull",
+    missionKey: "github_star",
+    defaultRepo: "FireTable/cinepull",
+    ledgerReason: "mission_github_star",
+  },
+  {
+    id: "comfy_colab_kit",
+    missionKey: "github_star_comfy_colab_kit",
+    defaultRepo: "FireTable/comfy-colab-kit",
+    ledgerReason: "mission_github_star_comfy_colab_kit",
+  },
+  {
+    id: "project_xiaochun",
+    missionKey: "github_star_project_xiaochun",
+    defaultRepo: "FireTable/project-xiaochun",
+    ledgerReason: "mission_github_star_project_xiaochun",
+  },
+] as const;
+
+export interface ResolvedStarMissionConfig extends StarMissionDefinition {
+  repo: string;
+}
+
+export function resolveStarMissionsConfig(
+  githubStarRepoOverride?: string,
+): ResolvedStarMissionConfig[] {
+  const cinepullRepo = githubStarRepoOverride?.trim() || getServerConfig().githubStarRepo;
+  return STAR_MISSIONS.map((m) => ({
+    ...m,
+    repo: m.id === "cinepull" ? cinepullRepo : m.defaultRepo,
+  }));
+}
+
+export function isValidStarMissionId(value: unknown): value is StarMissionId {
+  return value === "cinepull" || value === "comfy_colab_kit" || value === "project_xiaochun";
+}
+
+export interface HdUpgradeMissionResult {
   completed: true;
   alreadyCompleted: boolean;
   creditsAwarded: number;
@@ -27,17 +83,25 @@ export interface GithubStarMissionResult {
   maxConcurrency: 2;
 }
 
-export interface XFollowMissionResult {
+export interface GithubStarMissionResult {
+  missionId: StarMissionId;
+  repo: string;
   completed: true;
   alreadyCompleted: boolean;
   creditsAwarded: number;
+  starCreditsAwarded: number;
+  hdUpgradeAwarded: number;
+  hdUpgraded: boolean;
   bonusCredits: number;
+  dailyLimit: number | null;
+  maxQuality: "4k" | "1080p";
+  maxConcurrency: number;
 }
 
 function parseRepoSlug(repoSlug: string): { owner: string; repo: string } {
   const parts = repoSlug.trim().split("/").filter(Boolean);
   if (parts.length !== 2) {
-    throw new MediaEngineError("INTERNAL", 500, `Invalid GITHUB_STAR_REPO format: ${repoSlug}`);
+    throw new MediaEngineError("INTERNAL", 500, `Invalid GitHub repo slug format: ${repoSlug}`);
   }
   return { owner: parts[0], repo: parts[1] };
 }
@@ -218,76 +282,109 @@ async function resolveGithubAccessToken(userId: string): Promise<string> {
   );
 }
 
-export async function claimGithubStarMission(userId: string): Promise<GithubStarMissionResult> {
-  const db = getDb();
-  const cfg = getServerConfig();
-
-  const [existingBefore] = await db
-    .select()
+/**
+ * Atomically awards the 4th milestone (`hd_upgrade`) once all 3 Star missions
+ * exist in `user_missions`. Caller must hold `SELECT ... FOR UPDATE` on `user`.
+ */
+export async function applyHdUpgradeInTx(
+  tx: DbTransaction,
+  lockedUser: typeof user.$inferSelect,
+): Promise<HdUpgradeMissionResult> {
+  const missionRows = await tx
+    .select({ missionKey: userMissions.missionKey })
     .from(userMissions)
-    .where(and(eq(userMissions.userId, userId), eq(userMissions.missionKey, "github_star")))
-    .limit(1);
+    .where(
+      and(
+        eq(userMissions.userId, lockedUser.id),
+        inArray(userMissions.missionKey, [...STAR_MISSION_KEYS, HD_UPGRADE_MISSION_KEY]),
+      ),
+    );
+  const completedKeys = new Set(missionRows.map((m) => m.missionKey));
 
-  if (existingBefore) {
-    const [u] = await db.select().from(user).where(eq(user.id, userId)).limit(1);
-    const effectiveLimit = u ? await resolveEffectiveDailyLimitForUser(db, u) : STARRED_DAILY_LIMIT;
+  if (completedKeys.has(HD_UPGRADE_MISSION_KEY)) {
+    const effectiveLimit = await resolveEffectiveDailyLimitForUser(tx, lockedUser);
     return {
       completed: true,
       alreadyCompleted: true,
       creditsAwarded: 0,
-      bonusCredits: u?.bonusCredits ?? 0,
+      bonusCredits: lockedUser.bonusCredits,
       dailyLimit: effectiveLimit,
       maxQuality: "4k",
       maxConcurrency: 2,
     };
   }
 
-  const githubAccessToken = await resolveGithubAccessToken(userId);
-
-  const { owner, repo } = parseRepoSlug(cfg.githubStarRepo);
-  const apiBase = cfg.githubApiBaseUrl.replace(/\/+$/, "");
-  const checkUrl = `${apiBase}/user/starred/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
-
-  let ghRes: Response;
-  try {
-    ghRes = await fetch(checkUrl, {
-      method: "GET",
-      headers: {
-        authorization: `Bearer ${githubAccessToken}`,
-        accept: "application/vnd.github+json",
-        "user-agent": "Cinepull",
-        "x-github-api-version": "2022-11-28",
-      },
-      signal: AbortSignal.timeout(8000),
-    });
-  } catch (err) {
+  const allStarsCompleted = STAR_MISSION_KEYS.every((k) => completedKeys.has(k));
+  if (!allStarsCompleted) {
     throw new MediaEngineError(
-      "UPSTREAM_ERROR",
-      502,
-      err instanceof Error ? err.message : "Failed to verify GitHub star status",
+      "PREREQUISITE_NOT_MET",
+      400,
+      "Complete all 3 GitHub Star missions first",
     );
   }
 
-  if (ghRes.status === 401) {
-    throw new MediaEngineError(
-      "LOGTO_REAUTH_REQUIRED",
-      401,
-      "GitHub token expired or unauthorized. Reconnect GitHub and try again.",
-    );
-  }
+  const newBonus = lockedUser.bonusCredits + HD_UPGRADE_BONUS;
+  const newDailyLimit =
+    lockedUser.roleId === "admin"
+      ? null
+      : Math.max(lockedUser.dailyLimitOverride ?? 0, STARRED_DAILY_LIMIT);
+  const newMaxConcurrency = Math.max(lockedUser.maxConcurrencyOverride ?? 0, 2);
 
-  if (ghRes.status === 404) {
-    throw new MediaEngineError("NOT_STARRED", 400, `Please star ${owner}/${repo} on GitHub first`);
-  }
+  await tx.insert(userMissions).values({
+    id: `um_${randomBytes(12).toString("base64url")}`,
+    userId: lockedUser.id,
+    missionKey: HD_UPGRADE_MISSION_KEY,
+    status: "completed",
+    creditsAwarded: HD_UPGRADE_BONUS,
+    metadata: { starsRequired: STAR_MISSION_KEYS.length },
+  });
 
-  if (ghRes.status !== 204) {
-    throw new MediaEngineError(
-      "UPSTREAM_ERROR",
-      502,
-      `GitHub API returned unexpected status ${ghRes.status}`,
-    );
-  }
+  await tx
+    .update(user)
+    .set({
+      bonusCredits: newBonus,
+      dailyLimitOverride: newDailyLimit ?? lockedUser.dailyLimitOverride,
+      maxQualityOverride: "4k",
+      maxConcurrencyOverride: newMaxConcurrency,
+      updatedAt: new Date(),
+    })
+    .where(eq(user.id, lockedUser.id));
 
+  const netSpentToday = await getNetSpentForPrechargeUtcDay(
+    tx,
+    { userId: lockedUser.id },
+    startOfUtcDay(),
+    { dailyLimit: newDailyLimit },
+  );
+  const effectiveDaily = newDailyLimit ?? STARRED_DAILY_LIMIT;
+  const dailyRemaining = Math.max(0, effectiveDaily - Math.min(effectiveDaily, netSpentToday));
+  const balanceAfter = dailyRemaining + newBonus;
+
+  await tx.insert(creditLedger).values({
+    id: `cl_${randomBytes(12).toString("base64url")}`,
+    userId: lockedUser.id,
+    guestIpHash: null,
+    apiKeyId: null,
+    jobId: null,
+    delta: HD_UPGRADE_BONUS,
+    reason: "mission_hd_upgrade",
+    balanceAfter,
+    idempotencyKey: `mission:${HD_UPGRADE_MISSION_KEY}:${lockedUser.id}`,
+  });
+
+  return {
+    completed: true,
+    alreadyCompleted: false,
+    creditsAwarded: HD_UPGRADE_BONUS,
+    bonusCredits: newBonus,
+    dailyLimit: newDailyLimit,
+    maxQuality: "4k",
+    maxConcurrency: 2,
+  };
+}
+
+export async function claimHdUpgradeMission(userId: string): Promise<HdUpgradeMissionResult> {
+  const db = getDb();
   return db.transaction(async (tx) => {
     const [lockedUser] = await tx.select().from(user).where(eq(user.id, userId)).for("update");
     if (!lockedUser) {
@@ -296,86 +393,115 @@ export async function claimGithubStarMission(userId: string): Promise<GithubStar
     if (lockedUser.banned) {
       throw new MediaEngineError("USER_BANNED", 403, "User is banned");
     }
-
-    const [existingInTx] = await tx
-      .select()
-      .from(userMissions)
-      .where(and(eq(userMissions.userId, userId), eq(userMissions.missionKey, "github_star")))
-      .limit(1);
-
-    if (existingInTx) {
-      const effectiveLimit = await resolveEffectiveDailyLimitForUser(tx, lockedUser);
-      return {
-        completed: true,
-        alreadyCompleted: true,
-        creditsAwarded: 0,
-        bonusCredits: lockedUser.bonusCredits,
-        dailyLimit: effectiveLimit,
-        maxQuality: "4k",
-        maxConcurrency: 2,
-      };
-    }
-
-    const newBonus = lockedUser.bonusCredits + GITHUB_STAR_BONUS;
-    const newDailyLimit =
-      lockedUser.roleId === "admin"
-        ? null
-        : Math.max(lockedUser.dailyLimitOverride ?? 0, STARRED_DAILY_LIMIT);
-
-    await tx.insert(userMissions).values({
-      id: `um_${randomBytes(12).toString("base64url")}`,
-      userId,
-      missionKey: "github_star",
-      status: "completed",
-      creditsAwarded: GITHUB_STAR_BONUS,
-      metadata: { repo: `${owner}/${repo}` },
-    });
-
-    await tx
-      .update(user)
-      .set({
-        bonusCredits: newBonus,
-        dailyLimitOverride: newDailyLimit ?? lockedUser.dailyLimitOverride,
-        maxQualityOverride: "4k",
-        maxConcurrencyOverride: 2,
-        updatedAt: new Date(),
-      })
-      .where(eq(user.id, userId));
-
-    const netSpentToday = await getNetSpentForPrechargeUtcDay(tx, { userId }, startOfUtcDay(), {
-      dailyLimit: newDailyLimit,
-    });
-    const effectiveDaily = newDailyLimit ?? STARRED_DAILY_LIMIT;
-    const dailyRemaining = Math.max(0, effectiveDaily - Math.min(effectiveDaily, netSpentToday));
-    const balanceAfter = dailyRemaining + newBonus;
-
-    await tx.insert(creditLedger).values({
-      id: `cl_${randomBytes(12).toString("base64url")}`,
-      userId,
-      guestIpHash: null,
-      apiKeyId: null,
-      jobId: null,
-      delta: GITHUB_STAR_BONUS,
-      reason: "mission_github_star",
-      balanceAfter,
-      idempotencyKey: `mission:github_star:${userId}`,
-    });
-
-    return {
-      completed: true,
-      alreadyCompleted: false,
-      creditsAwarded: GITHUB_STAR_BONUS,
-      bonusCredits: newBonus,
-      dailyLimit: newDailyLimit,
-      maxQuality: "4k",
-      maxConcurrency: 2,
-    };
+    return applyHdUpgradeInTx(tx, lockedUser);
   });
 }
 
-export async function claimXFollowMission(userId: string): Promise<XFollowMissionResult> {
+export async function claimGithubStarMission(
+  userId: string,
+  missionId: StarMissionId = "cinepull",
+): Promise<GithubStarMissionResult> {
   const db = getDb();
   const cfg = getServerConfig();
+  const missionDef = resolveStarMissionsConfig(cfg.githubStarRepo).find((m) => m.id === missionId);
+  if (!missionDef) {
+    throw new MediaEngineError("INVALID_REQUEST", 400, `Unknown missionId: ${String(missionId)}`);
+  }
+
+  const existingMissions = await db
+    .select({ missionKey: userMissions.missionKey })
+    .from(userMissions)
+    .where(
+      and(
+        eq(userMissions.userId, userId),
+        inArray(userMissions.missionKey, [...STAR_MISSION_KEYS, HD_UPGRADE_MISSION_KEY]),
+      ),
+    );
+  const existingKeys = new Set(existingMissions.map((m) => m.missionKey));
+
+  if (existingKeys.has(missionDef.missionKey)) {
+    const allStarsDone = STAR_MISSION_KEYS.every((k) => existingKeys.has(k));
+    if (!allStarsDone || existingKeys.has(HD_UPGRADE_MISSION_KEY)) {
+      const [u] = await db.select().from(user).where(eq(user.id, userId)).limit(1);
+      const effectiveLimit = u ? await resolveEffectiveDailyLimitForUser(db, u) : null;
+      const unlocked = Boolean(
+        u && (u.roleId === "admin" || (await isStarredTierUnlocked(db, userId))),
+      );
+      const maxQuality =
+        u?.maxQualityOverride === "4k" || unlocked ? ("4k" as const) : ("1080p" as const);
+      const maxConcurrency =
+        typeof u?.maxConcurrencyOverride === "number" && u.maxConcurrencyOverride >= 1
+          ? Math.trunc(u.maxConcurrencyOverride)
+          : unlocked
+            ? 2
+            : 1;
+      return {
+        missionId,
+        repo: missionDef.repo,
+        completed: true,
+        alreadyCompleted: true,
+        creditsAwarded: 0,
+        starCreditsAwarded: 0,
+        hdUpgradeAwarded: 0,
+        hdUpgraded: existingKeys.has(HD_UPGRADE_MISSION_KEY) || unlocked,
+        bonusCredits: u?.bonusCredits ?? 0,
+        dailyLimit: effectiveLimit,
+        maxQuality,
+        maxConcurrency,
+      };
+    }
+  }
+
+  const { owner, repo } = parseRepoSlug(missionDef.repo);
+  if (!existingKeys.has(missionDef.missionKey)) {
+    const githubAccessToken = await resolveGithubAccessToken(userId);
+    const apiBase = cfg.githubApiBaseUrl.replace(/\/+$/, "");
+    const checkUrl = `${apiBase}/user/starred/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+
+    let ghRes: Response;
+    try {
+      ghRes = await fetch(checkUrl, {
+        method: "GET",
+        headers: {
+          authorization: `Bearer ${githubAccessToken}`,
+          accept: "application/vnd.github+json",
+          "user-agent": "Cinepull",
+          "x-github-api-version": "2022-11-28",
+        },
+        signal: AbortSignal.timeout(8000),
+      });
+    } catch (err) {
+      throw new MediaEngineError(
+        "UPSTREAM_ERROR",
+        502,
+        err instanceof Error ? err.message : "Failed to verify GitHub star status",
+      );
+    }
+
+    if (ghRes.status === 401) {
+      throw new MediaEngineError(
+        "LOGTO_REAUTH_REQUIRED",
+        401,
+        "GitHub token expired or unauthorized. Reconnect GitHub and try again.",
+      );
+    }
+
+    if (ghRes.status === 404) {
+      throw new MediaEngineError(
+        "NOT_STARRED",
+        400,
+        `Please star ${owner}/${repo} on GitHub first`,
+      );
+    }
+
+    if (ghRes.status !== 204) {
+      throw new MediaEngineError(
+        "UPSTREAM_ERROR",
+        502,
+        `GitHub API returned unexpected status ${ghRes.status}`,
+      );
+    }
+  }
 
   return db.transaction(async (tx) => {
     const [lockedUser] = await tx.select().from(user).where(eq(user.id, userId)).for("update");
@@ -386,65 +512,112 @@ export async function claimXFollowMission(userId: string): Promise<XFollowMissio
       throw new MediaEngineError("USER_BANNED", 403, "User is banned");
     }
 
-    const [existingInTx] = await tx
-      .select()
+    const txMissions = await tx
+      .select({ missionKey: userMissions.missionKey })
       .from(userMissions)
-      .where(and(eq(userMissions.userId, userId), eq(userMissions.missionKey, "x_follow")))
-      .limit(1);
+      .where(
+        and(
+          eq(userMissions.userId, userId),
+          inArray(userMissions.missionKey, [...STAR_MISSION_KEYS, HD_UPGRADE_MISSION_KEY]),
+        ),
+      );
+    const txKeys = new Set(txMissions.map((m) => m.missionKey));
 
-    if (existingInTx) {
-      return {
-        completed: true,
-        alreadyCompleted: true,
-        creditsAwarded: 0,
-        bonusCredits: lockedUser.bonusCredits,
+    let currentUser = lockedUser;
+    let starCreditsAwarded = 0;
+    const alreadyCompleted = txKeys.has(missionDef.missionKey);
+
+    if (!alreadyCompleted) {
+      const newBonus = lockedUser.bonusCredits + STAR_REPO_BONUS;
+      await tx.insert(userMissions).values({
+        id: `um_${randomBytes(12).toString("base64url")}`,
+        userId,
+        missionKey: missionDef.missionKey,
+        status: "completed",
+        creditsAwarded: STAR_REPO_BONUS,
+        metadata: { missionId, repo: `${owner}/${repo}` },
+      });
+
+      const [updatedUser] = await tx
+        .update(user)
+        .set({
+          bonusCredits: newBonus,
+          updatedAt: new Date(),
+        })
+        .where(eq(user.id, userId))
+        .returning();
+      if (updatedUser) {
+        currentUser = updatedUser;
+      }
+
+      const dailyLimit = await resolveEffectiveDailyLimitForUser(tx, currentUser);
+      const netSpentToday = await getNetSpentForPrechargeUtcDay(tx, { userId }, startOfUtcDay(), {
+        dailyLimit,
+      });
+      const effectiveDaily = dailyLimit ?? 0;
+      const dailyRemaining =
+        effectiveDaily > 0
+          ? Math.max(0, effectiveDaily - Math.min(effectiveDaily, netSpentToday))
+          : 0;
+      const balanceAfter = dailyRemaining + newBonus;
+
+      await tx.insert(creditLedger).values({
+        id: `cl_${randomBytes(12).toString("base64url")}`,
+        userId,
+        guestIpHash: null,
+        apiKeyId: null,
+        jobId: null,
+        delta: STAR_REPO_BONUS,
+        reason: missionDef.ledgerReason,
+        balanceAfter,
+        idempotencyKey: `mission:${missionDef.missionKey}:${userId}`,
+      });
+
+      txKeys.add(missionDef.missionKey);
+      starCreditsAwarded = STAR_REPO_BONUS;
+    }
+
+    let hdUpgradeAwarded = 0;
+    let hdUpgraded = txKeys.has(HD_UPGRADE_MISSION_KEY);
+    if (!hdUpgraded && STAR_MISSION_KEYS.every((k) => txKeys.has(k))) {
+      const hdRes = await applyHdUpgradeInTx(tx, currentUser);
+      hdUpgradeAwarded = hdRes.creditsAwarded;
+      hdUpgraded = true;
+      currentUser = {
+        ...currentUser,
+        bonusCredits: hdRes.bonusCredits,
+        dailyLimitOverride: hdRes.dailyLimit ?? currentUser.dailyLimitOverride,
+        maxQualityOverride: "4k",
+        maxConcurrencyOverride: Math.max(currentUser.maxConcurrencyOverride ?? 0, 2),
       };
     }
 
-    const newBonus = lockedUser.bonusCredits + X_FOLLOW_BONUS;
-
-    await tx.insert(userMissions).values({
-      id: `um_${randomBytes(12).toString("base64url")}`,
-      userId,
-      missionKey: "x_follow",
-      status: "completed",
-      creditsAwarded: X_FOLLOW_BONUS,
-      metadata: { handle: cfg.xHandle },
-    });
-
-    await tx
-      .update(user)
-      .set({
-        bonusCredits: newBonus,
-        updatedAt: new Date(),
-      })
-      .where(eq(user.id, userId));
-
-    const dailyLimit = (await resolveEffectiveDailyLimitForUser(tx, lockedUser)) ?? 0;
-    const netSpentToday = await getNetSpentForPrechargeUtcDay(tx, { userId }, startOfUtcDay(), {
-      dailyLimit,
-    });
-    const dailyRemaining =
-      dailyLimit > 0 ? Math.max(0, dailyLimit - Math.min(dailyLimit, netSpentToday)) : 0;
-    const balanceAfter = dailyRemaining + newBonus;
-
-    await tx.insert(creditLedger).values({
-      id: `cl_${randomBytes(12).toString("base64url")}`,
-      userId,
-      guestIpHash: null,
-      apiKeyId: null,
-      jobId: null,
-      delta: X_FOLLOW_BONUS,
-      reason: "mission_x_follow",
-      balanceAfter,
-      idempotencyKey: `mission:x_follow:${userId}`,
-    });
+    const finalDailyLimit = await resolveEffectiveDailyLimitForUser(tx, currentUser);
+    const unlocked =
+      currentUser.roleId === "admin" || hdUpgraded || STAR_MISSION_KEYS.every((k) => txKeys.has(k));
+    const maxQuality =
+      currentUser.maxQualityOverride === "4k" || unlocked ? ("4k" as const) : ("1080p" as const);
+    const maxConcurrency =
+      typeof currentUser.maxConcurrencyOverride === "number" &&
+      currentUser.maxConcurrencyOverride >= 1
+        ? Math.trunc(currentUser.maxConcurrencyOverride)
+        : unlocked
+          ? 2
+          : 1;
 
     return {
+      missionId,
+      repo: missionDef.repo,
       completed: true,
-      alreadyCompleted: false,
-      creditsAwarded: X_FOLLOW_BONUS,
-      bonusCredits: newBonus,
+      alreadyCompleted,
+      creditsAwarded: starCreditsAwarded + hdUpgradeAwarded,
+      starCreditsAwarded,
+      hdUpgradeAwarded,
+      hdUpgraded,
+      bonusCredits: currentUser.bonusCredits,
+      dailyLimit: finalDailyLimit,
+      maxQuality,
+      maxConcurrency,
     };
   });
 }

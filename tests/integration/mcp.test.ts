@@ -493,7 +493,8 @@ describe("M5 Streamable HTTP MCP Server & Agent Discovery Integration", () => {
     expect(spec.paths).toHaveProperty("/api/keys");
     expect(spec.paths).toHaveProperty("/api/keys/{id}");
     expect(spec.paths).toHaveProperty("/api/missions/github-star");
-    expect(spec.paths).toHaveProperty("/api/missions/x-follow");
+    expect(spec.paths).toHaveProperty("/api/missions/hd-upgrade");
+    expect(spec.paths).not.toHaveProperty("/api/missions/x-follow");
     expect(spec.paths).toHaveProperty("/api/mcp");
 
     const wellKnownRes = await wellKnownMcpRoute(

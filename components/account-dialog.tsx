@@ -11,7 +11,6 @@ import {
   FireTableMark,
   GitHubMarkIcon,
   ParallelLayersIcon,
-  PlatformGlyphIcon,
   QualityFrameIcon,
   SignOutIcon,
   SparkStarIcon,
@@ -19,7 +18,8 @@ import {
 } from "@/components/platform-icons";
 import { authClient } from "@/lib/auth/client";
 import { startLogtoSignIn, subscribeFiretableAuth } from "@/lib/auth/logto-popup";
-import type { AccountSummary } from "@/lib/credits/quotas";
+import type { StarMissionId } from "@/lib/credits/missions";
+import type { AccountSummary, GithubStarMissionItemView } from "@/lib/credits/quotas";
 import type { I18nKey } from "@/lib/i18n";
 import { formatRemainingCountdown } from "@/lib/i18n";
 import type { PublicClientConfig } from "@/lib/window-config";
@@ -110,8 +110,13 @@ function formatLogRetention(
   return expired ? t("stage.expired") : label;
 }
 
-function buildAgentSetupPrompt(mcpUrl: string, origin: string, apiKey: string): string {
-  return `Configure Cinepull for me: add the Streamable HTTP MCP server "cinepull" at ${mcpUrl} with header "Authorization: Bearer ${apiKey}" (keep the key secret in local env/config, never commit or print it), and read ${origin}/agent-skill (fallback ${origin}/llms.txt) for tool usage and REST fallback.`;
+function buildAgentSetupPrompt(
+  mcpUrl: string,
+  origin: string,
+  apiKey: string,
+  githubRepo = "FireTable/cinepull",
+): string {
+  return `Configure Cinepull for me: (1) add the Streamable HTTP MCP server "cinepull" at ${mcpUrl} with header "Authorization: Bearer ${apiKey}" (store the key safely in local env/config; never commit or print it); (2) install the local "cinepull" skill via \`npx skills add ${githubRepo} --skill cinepull\` (or save skills/cinepull/SKILL.md from https://github.com/${githubRepo} into your local skills directory such as ~/.agents/skills/cinepull/SKILL.md); see ${origin}/agent-skill (fallback ${origin}/llms.txt) for tool usage and REST fallback.`;
 }
 
 function renderPromptBlock(opts: {
@@ -147,25 +152,30 @@ function renderPromptBlock(opts: {
   );
 }
 
-function renderMissionTitleWithLink(title: string, pattern: RegExp, label: string, href: string) {
-  const match = pattern.exec(title);
+function toGithubRepoUrl(repo: string): string {
+  return `https://github.com/${repo.split("/").map(encodeURIComponent).join("/")}`;
+}
+
+function renderRepoMissionTitle(template: string, repo: string, href: string) {
+  const placeholder = "{repo}";
+  const idx = template.indexOf(placeholder);
   const link = (
     <a className="row-link" href={href} target="_blank" rel="noopener noreferrer">
-      {label}
+      {repo}
     </a>
   );
-  if (!match || match.index === undefined) {
+  if (idx < 0) {
     return (
       <>
-        {title} {link}
+        {template} {link}
       </>
     );
   }
   return (
     <>
-      {title.slice(0, match.index)}
+      {template.slice(0, idx)}
       {link}
-      {title.slice(match.index + match[0].length)}
+      {template.slice(idx + placeholder.length)}
     </>
   );
 }
@@ -194,11 +204,12 @@ export function AccountDialog({
   const [authError, setAuthError] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
 
-  const [missionBusy, setMissionBusy] = useState<"github" | "x" | null>(null);
+  const [missionBusy, setMissionBusy] = useState<StarMissionId | "hd_upgrade" | null>(null);
   const [missionError, setMissionError] = useState<string | null>(null);
   const [missionErrorAction, setMissionErrorAction] = useState<
     "github_link" | "logto_reauth" | "star_repo" | null
   >(null);
+  const [failedStarRepoUrl, setFailedStarRepoUrl] = useState<string | null>(null);
 
   const [apiKeys, setApiKeys] = useState<MaskedApiKeyView[]>([]);
   const [keysLoading, setKeysLoading] = useState(false);
@@ -435,6 +446,7 @@ export function AccountDialog({
     setAuthNotice(null);
     setMissionError(null);
     setMissionErrorAction(null);
+    setFailedStarRepoUrl(null);
     setKeyError(null);
     setCreatedKeySecret(null);
     keysLoadSeqRef.current += 1;
@@ -454,6 +466,7 @@ export function AccountDialog({
   const handleConnectGithub = async () => {
     setMissionError(null);
     setMissionErrorAction(null);
+    setFailedStarRepoUrl(null);
     if (hasLogto) {
       onBeforeRedirect?.();
       window.location.assign(
@@ -478,20 +491,24 @@ export function AccountDialog({
   const handleLogtoReauth = () => {
     setMissionError(null);
     setMissionErrorAction(null);
+    setFailedStarRepoUrl(null);
     onBeforeRedirect?.();
     startLogtoSignIn("email", "/?open=missions", "redirect");
   };
 
-  const handleStarMission = async () => {
-    if (missionInFlightRef.current || starCompleted) return;
+  const handleStarMission = async (item: GithubStarMissionItemView) => {
+    if (missionInFlightRef.current || item.completed) return;
     missionInFlightRef.current = true;
     setMissionError(null);
     setMissionErrorAction(null);
-    setMissionBusy("github");
+    setFailedStarRepoUrl(null);
+    setMissionBusy(item.id);
     try {
       const res = await fetch("/api/missions/github-star", {
         method: "POST",
         credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ missionId: item.id }),
       });
       const body = (await res.json().catch(() => ({}))) as {
         error?: { code?: string; message?: string };
@@ -504,7 +521,8 @@ export function AccountDialog({
           setMissionError(t("m1.logtoReauth"));
           setMissionErrorAction(hasLogto ? "logto_reauth" : hasGithub ? "github_link" : null);
         } else if (body.error?.code === "NOT_STARRED") {
-          setMissionError(t("m2.notStarred"));
+          setFailedStarRepoUrl(toGithubRepoUrl(item.repo));
+          setMissionError(t("m2.notStarred").replaceAll("{repo}", item.repo));
           setMissionErrorAction("star_repo");
         } else {
           setMissionError(body.error?.message || t("error.generic"));
@@ -520,28 +538,27 @@ export function AccountDialog({
     }
   };
 
-  const handleXMission = async () => {
-    if (missionInFlightRef.current || xCompleted) return;
+  const handleHdUpgradeMission = async () => {
+    if (missionInFlightRef.current || hdUpgrade.completed) return;
     missionInFlightRef.current = true;
     setMissionError(null);
-    setMissionBusy("x");
-    if (typeof window !== "undefined") {
-      try {
-        window.open(xProfileUrl, "_blank", "noopener,noreferrer");
-      } catch {
-        // Ignore popup restrictions in headless or restricted contexts
-      }
-    }
+    setMissionErrorAction(null);
+    setFailedStarRepoUrl(null);
+    setMissionBusy("hd_upgrade");
     try {
-      const res = await fetch("/api/missions/x-follow", {
+      const res = await fetch("/api/missions/hd-upgrade", {
         method: "POST",
         credentials: "same-origin",
       });
       const body = (await res.json().catch(() => ({}))) as {
-        error?: { message?: string };
+        error?: { code?: string; message?: string };
       };
       if (!res.ok) {
-        setMissionError(body.error?.message || t("error.generic"));
+        if (body.error?.code === "PREREQUISITE_NOT_MET") {
+          setMissionError(t("m4.prereq"));
+        } else {
+          setMissionError(body.error?.message || t("error.generic"));
+        }
         return;
       }
       await onRefreshSummary();
@@ -634,15 +651,18 @@ export function AccountDialog({
       : `${summary?.dailyLimit ?? 0} ${t("ent.perDay")}`;
 
   const githubLinked = Boolean(summary?.missions.githubStar.githubLinked);
-  const starCompleted = Boolean(summary?.missions.githubStar.completed);
-  const xCompleted = Boolean(summary?.missions.xFollow.completed);
+  const githubStars = summary?.missions.githubStars ?? [];
+  const hdUpgrade = summary?.missions.hdUpgrade ?? {
+    completed: false,
+    starsCompleted: 0,
+    totalStars: 3,
+    creditsAwarded: 0,
+    completedAt: null,
+  };
   const recentLogs = summary?.recentLogs ?? [];
-  const githubRepo =
+  const defaultRepo =
     (publicConfig.githubStarRepo || "FireTable/cinepull").trim() || "FireTable/cinepull";
-  const githubRepoUrl = `https://github.com/${githubRepo.split("/").map(encodeURIComponent).join("/")}`;
-  const xHandle =
-    (publicConfig.xHandle || "FireTablePlus").trim().replace(/^@+/, "") || "FireTablePlus";
-  const xProfileUrl = `https://x.com/${encodeURIComponent(xHandle)}`;
+  const fallbackRepoUrl = toGithubRepoUrl(defaultRepo);
 
   const handleMissionErrorAction = () => {
     if (missionErrorAction === "logto_reauth") {
@@ -650,7 +670,7 @@ export function AccountDialog({
     } else if (missionErrorAction === "star_repo") {
       if (typeof window !== "undefined") {
         try {
-          window.open(githubRepoUrl, "_blank", "noopener,noreferrer");
+          window.open(failedStarRepoUrl || fallbackRepoUrl, "_blank", "noopener,noreferrer");
         } catch {
           // Ignore popup restrictions in headless or restricted contexts
         }
@@ -670,9 +690,9 @@ export function AccountDialog({
   const mcpUrl = `${origin}/api/mcp`;
   const curlCmd = `curl -X POST ${origin}/api/transcript -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '{"url":"..."}'`;
   const agentSetupPrompt = createdKeySecret
-    ? buildAgentSetupPrompt(mcpUrl, origin, createdKeySecret)
+    ? buildAgentSetupPrompt(mcpUrl, origin, createdKeySecret, defaultRepo)
     : "";
-  const agentTemplatePrompt = buildAgentSetupPrompt(mcpUrl, origin, "<YOUR_API_KEY>");
+  const agentTemplatePrompt = buildAgentSetupPrompt(mcpUrl, origin, "<YOUR_API_KEY>", defaultRepo);
   const hasGithub = Boolean(publicConfig.providers?.github);
   const hasGoogle = Boolean(publicConfig.providers?.google);
   const hasAnyOauth = hasGithub || hasGoogle;
@@ -1022,20 +1042,44 @@ export function AccountDialog({
                 )}
               </div>
             ) : null}
+            {githubStars.map((item) => (
+              <div key={item.id} className="hairline-row mission-row">
+                <div className="mission-main">
+                  <span className="mission-lead" aria-hidden="true">
+                    <SparkStarIcon />
+                  </span>
+                  <div className="mission-body">
+                    <div className="row-title">
+                      {renderRepoMissionTitle(t("m2.title"), item.repo, toGithubRepoUrl(item.repo))}
+                    </div>
+                    <div className="reward-metrics tabular">
+                      <span className="reward-item">
+                        <CreditsBoltIcon />
+                        <span>{t("m2.rewardBonus")}</span>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <button
+                  id={item.id === "cinepull" ? "starMissionBtn" : undefined}
+                  className="row-btn"
+                  type="button"
+                  data-mission={item.id}
+                  data-done={item.completed ? "true" : "false"}
+                  disabled={item.completed || missionBusy === item.id}
+                  onClick={() => void handleStarMission(item)}
+                >
+                  {item.completed ? t("m2.done") : t("m2.btn")}
+                </button>
+              </div>
+            ))}
             <div className="hairline-row mission-row">
               <div className="mission-main">
                 <span className="mission-lead" aria-hidden="true">
-                  <SparkStarIcon />
+                  <QualityFrameIcon />
                 </span>
                 <div className="mission-body">
-                  <div className="row-title">
-                    {renderMissionTitleWithLink(
-                      t("m2.title"),
-                      /FireTable\/cinepull/i,
-                      githubRepo,
-                      githubRepoUrl,
-                    )}
-                  </div>
+                  <div className="row-title">{t("m4.title")}</div>
                   <div className="reward-metrics tabular">
                     <span className="reward-item">
                       <QualityFrameIcon />
@@ -1043,58 +1087,45 @@ export function AccountDialog({
                     </span>
                     <span className="reward-item">
                       <CreditsBoltIcon />
-                      <span>{t("m2.rewardBonus")}</span>
+                      <span>{t("m4.rewardBonus")}</span>
                     </span>
                     <span className="reward-item">
                       <DailyCycleIcon />
                       <span>{t("m2.rewardDaily")}</span>
                     </span>
-                  </div>
-                </div>
-              </div>
-              <button
-                id="starMissionBtn"
-                className="row-btn"
-                type="button"
-                data-done={starCompleted ? "true" : "false"}
-                disabled={starCompleted || missionBusy === "github"}
-                onClick={handleStarMission}
-              >
-                {starCompleted ? t("m2.done") : t("m2.btn")}
-              </button>
-            </div>
-            <div className="hairline-row mission-row">
-              <div className="mission-main">
-                <span className="mission-lead" aria-hidden="true">
-                  <PlatformGlyphIcon glyph="x" />
-                </span>
-                <div className="mission-body">
-                  <div className="row-title">
-                    {renderMissionTitleWithLink(
-                      t("m3.title"),
-                      /@FireTable(?:Plus)?/i,
-                      `@${xHandle}`,
-                      xProfileUrl,
-                    )}
-                  </div>
-                  <div className="reward-metrics tabular">
                     <span className="reward-item">
-                      <CreditsBoltIcon />
-                      <span>{t("m3.rewardBonus")}</span>
+                      <ParallelLayersIcon />
+                      <span>2× {t("ent.parallel")}</span>
                     </span>
                   </div>
                 </div>
               </div>
-              <button
-                id="xMissionBtn"
-                className="row-btn"
-                type="button"
-                data-done={xCompleted ? "true" : "false"}
-                disabled={xCompleted || missionBusy === "x"}
-                onClick={handleXMission}
-              >
-                {xCompleted ? t("m3.done") : t("m3.btn")}
-              </button>
+              {hdUpgrade.completed ? (
+                <button
+                  id="hdUpgradeBtn"
+                  className="row-btn"
+                  type="button"
+                  data-done="true"
+                  disabled
+                >
+                  {t("m4.done")}
+                </button>
+              ) : hdUpgrade.starsCompleted >= hdUpgrade.totalStars ? (
+                <button
+                  id="hdUpgradeBtn"
+                  className="row-btn"
+                  type="button"
+                  data-done="false"
+                  disabled={missionBusy === "hd_upgrade"}
+                  onClick={() => void handleHdUpgradeMission()}
+                >
+                  {t("m4.unlockBtn")}
+                </button>
+              ) : (
+                <span className="row-status-muted tabular">
+                  {hdUpgrade.starsCompleted} / {hdUpgrade.totalStars}
+                </span>
+              )}
             </div>
           </div>
 
