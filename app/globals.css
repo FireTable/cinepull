@@ -852,7 +852,7 @@ h1 {
 
 .stage-main {
   display: grid;
-  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 1.75rem;
   align-items: stretch;
 }
@@ -1238,6 +1238,18 @@ h1 {
   font-weight: 600;
 }
 
+.q-row:disabled,
+.q-row[data-locked="true"] {
+  opacity: 0.54;
+  cursor: not-allowed;
+}
+
+.q-name-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
 .stage-foot {
   padding-top: 0.625rem;
   border-top: 1px solid var(--seam);
@@ -1247,6 +1259,10 @@ h1 {
   gap: 1rem;
   font-size: var(--text-sm);
   color: var(--muted);
+}
+
+.stage-foot[hidden] {
+  display: none;
 }
 
 .stage-foot-links {
@@ -1536,18 +1552,6 @@ dialog.account-dialog::backdrop {
   justify-content: center;
 }
 
-.entitlement-icon[data-tone="iris"] {
-  color: var(--iris);
-}
-
-.entitlement-icon[data-tone="apricot"] {
-  color: var(--apricot);
-}
-
-.entitlement-icon[data-tone="success"] {
-  color: var(--success);
-}
-
 .entitlement-icon svg {
   width: 1rem;
   height: 1rem;
@@ -1786,10 +1790,6 @@ dialog.account-dialog::backdrop {
   justify-content: center;
 }
 
-.mission-lead[data-tone="iris"] {
-  color: var(--iris);
-}
-
 .mission-lead svg {
   width: 1.125rem;
   height: 1.125rem;
@@ -1815,26 +1815,15 @@ dialog.account-dialog::backdrop {
   gap: 0.3125rem;
   font-size: var(--text-sm);
   font-weight: 500;
-  color: var(--ink);
-  line-height: 1.35;
-}
-
-.reward-item[data-tone="neutral"] {
   color: var(--muted);
-}
-
-.reward-item[data-tone="iris"] svg {
-  color: var(--iris);
-}
-
-.reward-item[data-tone="apricot"] svg {
-  color: var(--apricot);
+  line-height: 1.35;
 }
 
 .reward-item svg {
   width: 0.9375rem;
   height: 0.9375rem;
   flex: none;
+  color: var(--ink);
 }
 
 .row-status-muted {

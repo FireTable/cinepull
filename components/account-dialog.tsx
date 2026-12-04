@@ -580,7 +580,7 @@ export function AccountDialog({
         {authenticated && summary ? (
           <div id="accountSub" className="entitlements-strip dialog-sub tabular">
             <div className="entitlement-cell">
-              <span className="entitlement-icon" data-tone="apricot">
+              <span className="entitlement-icon">
                 <CreditsBoltIcon />
               </span>
               <div className="entitlement-copy">
@@ -589,10 +589,7 @@ export function AccountDialog({
               </div>
             </div>
             <div className="entitlement-cell">
-              <span
-                className="entitlement-icon"
-                data-tone={summary.maxQuality === "4k" ? "iris" : "neutral"}
-              >
+              <span className="entitlement-icon">
                 <QualityFrameIcon />
               </span>
               <div className="entitlement-copy">
@@ -601,7 +598,7 @@ export function AccountDialog({
               </div>
             </div>
             <div className="entitlement-cell">
-              <span className="entitlement-icon" data-tone="success">
+              <span className="entitlement-icon">
                 <DailyCycleIcon />
               </span>
               <div className="entitlement-copy">
@@ -847,21 +844,21 @@ export function AccountDialog({
                   <div className="row-title">{t("m1.title")}</div>
                   <div className="reward-metrics">
                     {hasLogto ? (
-                      <span className="reward-item" data-tone="neutral">
+                      <span className="reward-item">
                         <SparkStarIcon />
                         <span>{t("m1.logtoDesc")}</span>
                       </span>
                     ) : (
                       <>
-                        <span className="reward-item" data-tone="neutral">
+                        <span className="reward-item">
                           <DailyCycleIcon />
                           <span>8 {t("ent.perDay")}</span>
                         </span>
-                        <span className="reward-item" data-tone="iris">
+                        <span className="reward-item">
                           <QualityFrameIcon />
                           <span>1080p</span>
                         </span>
-                        <span className="reward-item" data-tone="neutral">
+                        <span className="reward-item">
                           <ParallelLayersIcon />
                           <span>API Key</span>
                         </span>
@@ -884,21 +881,21 @@ export function AccountDialog({
             </div>
             <div className="hairline-row mission-row">
               <div className="mission-main">
-                <span className="mission-lead" data-tone="iris" aria-hidden="true">
+                <span className="mission-lead" aria-hidden="true">
                   <SparkStarIcon />
                 </span>
                 <div className="mission-body">
                   <div className="row-title">{t("m2.title")}</div>
                   <div className="reward-metrics tabular">
-                    <span className="reward-item" data-tone="iris">
+                    <span className="reward-item">
                       <QualityFrameIcon />
                       <span>{t("m2.rewardQuality")}</span>
                     </span>
-                    <span className="reward-item" data-tone="apricot">
+                    <span className="reward-item">
                       <CreditsBoltIcon />
                       <span>{t("m2.rewardBonus")}</span>
                     </span>
-                    <span className="reward-item" data-tone="neutral">
+                    <span className="reward-item">
                       <DailyCycleIcon />
                       <span>{t("m2.rewardDaily")}</span>
                     </span>
@@ -924,7 +921,7 @@ export function AccountDialog({
                 <div className="mission-body">
                   <div className="row-title">{t("m3.title")}</div>
                   <div className="reward-metrics tabular">
-                    <span className="reward-item" data-tone="apricot">
+                    <span className="reward-item">
                       <CreditsBoltIcon />
                       <span>{t("m3.rewardBonus")}</span>
                     </span>

@@ -2,9 +2,11 @@
 
 import { type CSSProperties, type RefObject, useEffect, useRef } from "react";
 
+import { LockIcon } from "@/components/platform-icons";
 import type { FormatOption, JobMode, ProbeResult } from "@/lib/engine/types";
 import type { I18nKey, Lang } from "@/lib/i18n";
 import { formatTtlText } from "@/lib/i18n";
+import type { MaxQuality } from "@/lib/jobs/quota-hook";
 
 export type CtaState = "idle" | "pulling" | "done";
 
@@ -37,6 +39,8 @@ interface ActiveStageProps {
   stageError: StageErrorState | null;
   activeJob: ActiveJobInfo | null;
   doneSizeLabel: string;
+  maxQuality?: MaxQuality;
+  authenticated?: boolean;
   thumbWrapRef: RefObject<HTMLDivElement | null>;
   t: (key: I18nKey) => string;
   onThumbError: () => void;
@@ -80,6 +84,12 @@ function formatPlatformLabel(platform: ProbeResult["platform"]): string {
   }
 }
 
+function isQualityOptionLocked(optionId: FormatOption["id"], maxQuality: MaxQuality): boolean {
+  if (optionId === "4k_mp4") return maxQuality !== "4k";
+  if (optionId === "1080p_mp4") return maxQuality === "720p";
+  return false;
+}
+
 export function ActiveStage({
   probe,
   lang,
@@ -95,6 +105,8 @@ export function ActiveStage({
   stageError,
   activeJob,
   doneSizeLabel,
+  maxQuality = "4k",
+  authenticated = false,
   thumbWrapRef,
   t,
   onThumbError,
@@ -218,7 +230,7 @@ export function ActiveStage({
               </defs>
               <rect width="640" height="360" fill="url(#filmBg)" />
               <rect width="640" height="360" fill="url(#silkGlow)" />
-              <g className="optic-shift" fill="none">
+              <g fill="none">
                 <path
                   d="M-40 310 C 120 210, 260 110, 680 140"
                   stroke="#e8b488"
@@ -262,7 +274,7 @@ export function ActiveStage({
                 src={probe.thumbnailUrl}
                 alt=""
                 referrerPolicy="no-referrer"
-                className="thumb-img optic-shift"
+                className="thumb-img"
                 onError={onThumbError}
               />
             ) : null}
@@ -322,22 +334,33 @@ export function ActiveStage({
                 role="radiogroup"
                 aria-label="Choose quality"
               >
-                {options.map((opt, idx) => (
-                  <button
-                    key={opt.id}
-                    className="q-row"
-                    type="button"
-                    role="radio"
-                    aria-checked={idx === selectedIdx}
-                    data-idx={idx}
-                    onClick={() => onSelectQuality(idx)}
-                  >
-                    <span>{opt.name}</span>
-                    <span className="tabular">
-                      {opt.size || "—"} · {opt.cost} {t("creditsUnit")}
-                    </span>
-                  </button>
-                ))}
+                {options.map((opt, idx) => {
+                  const locked = mode === "video" && isQualityOptionLocked(opt.id, maxQuality);
+                  const lockHint =
+                    opt.id === "4k_mp4" && authenticated ? t("q.unlockStar") : t("q.unlockSignIn");
+                  return (
+                    <button
+                      key={opt.id}
+                      className="q-row"
+                      type="button"
+                      role="radio"
+                      aria-checked={idx === selectedIdx}
+                      aria-disabled={locked || undefined}
+                      data-locked={locked ? "true" : undefined}
+                      data-idx={idx}
+                      disabled={locked}
+                      onClick={() => onSelectQuality(idx)}
+                    >
+                      <span className="q-name-wrap">
+                        <span>{opt.name}</span>
+                        {locked ? <LockIcon /> : null}
+                      </span>
+                      <span className="tabular">
+                        {opt.size || "—"} · {locked ? lockHint : `${opt.cost} ${t("creditsUnit")}`}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -362,7 +385,7 @@ export function ActiveStage({
             </span>
           </button>
 
-          <div className="stage-foot stagger-4">
+          <div className="stage-foot stagger-4" hidden={ctaState === "idle"}>
             <span id="expiryText" className="tabular">
               {expiryDisplay}
             </span>

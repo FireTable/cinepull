@@ -559,18 +559,6 @@ export function CinepullStudio({
       void probeUrl(distilled.cleanUrl);
     };
 
-    const onPointerMove = (e: PointerEvent) => {
-      const wrap = thumbWrapRef.current;
-      if (!wrap) return;
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-      if (w <= 0 || h <= 0) return;
-      const nx = (e.clientX / w - 0.5) * 2;
-      const ny = (e.clientY / h - 0.5) * 2;
-      wrap.style.setProperty("--px", `${(nx * 6).toFixed(1)}px`);
-      wrap.style.setProperty("--py", `${(ny * 4).toFixed(1)}px`);
-    };
-
     const onStorage = (e: StorageEvent) => {
       if (e.key === THEME_KEY) {
         let meta = document.querySelector('meta[name="color-scheme"]') as HTMLMetaElement | null;
@@ -588,12 +576,10 @@ export function CinepullStudio({
     };
 
     window.addEventListener("paste", onWindowPaste);
-    window.addEventListener("pointermove", onPointerMove, { passive: true });
     window.addEventListener("storage", onStorage);
 
     return () => {
       window.removeEventListener("paste", onWindowPaste);
-      window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("storage", onStorage);
     };
   }, [probeUrl, triggerDistillSweep, updateInputValue]);
@@ -1387,6 +1373,8 @@ export function CinepullStudio({
             stageError={stageError}
             activeJob={activeJob}
             doneSizeLabel={doneSizeLabel}
+            maxQuality={probe?.userLimits?.maxQuality ?? summary?.maxQuality ?? "4k"}
+            authenticated={Boolean(summary?.authenticated)}
             thumbWrapRef={thumbWrapRef}
             t={t}
             onThumbError={() => setThumbFailed(true)}
