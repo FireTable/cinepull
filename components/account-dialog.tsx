@@ -110,24 +110,61 @@ function formatLogRetention(
   return expired ? t("stage.expired") : label;
 }
 
-function renderXMissionTitle(title: string, xHandle: string, xProfileUrl: string) {
-  const match = /@FireTable(?:Plus)?/i.exec(title);
-  const handleLink = (
-    <a className="row-link" href={xProfileUrl} target="_blank" rel="noopener noreferrer">
-      @{xHandle}
+function buildAgentSetupPrompt(mcpUrl: string, origin: string, apiKey: string): string {
+  return `Configure Cinepull for me: add the Streamable HTTP MCP server "cinepull" at ${mcpUrl} with header "Authorization: Bearer ${apiKey}" (keep the key secret in local env/config, never commit or print it), and read ${origin}/agent-skill (fallback ${origin}/llms.txt) for tool usage and REST fallback.`;
+}
+
+function renderPromptBlock(opts: {
+  id: string;
+  copyId: string;
+  label: string;
+  value: string;
+  copiedId: string | null;
+  t: (key: I18nKey) => string;
+  onCopy: (id: string, value: string) => void;
+}) {
+  const isCopied = opts.copiedId === opts.copyId;
+  const copyLabel = isCopied ? opts.t("copied") : opts.t("copy");
+  return (
+    <div className="prompt-block">
+      <p className="row-desc">{opts.label}</p>
+      <div className="code-line code-line--wrap">
+        <code id={opts.id}>{opts.value}</code>
+        <button
+          className="stage-icon-btn"
+          type="button"
+          aria-label={copyLabel}
+          title={copyLabel}
+          data-copied={isCopied ? "true" : undefined}
+          data-copy={opts.value}
+          onClick={() => opts.onCopy(opts.copyId, opts.value)}
+        >
+          {isCopied ? <CheckIcon /> : <CopyIcon />}
+          <span className="sr-only">{copyLabel}</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function renderMissionTitleWithLink(title: string, pattern: RegExp, label: string, href: string) {
+  const match = pattern.exec(title);
+  const link = (
+    <a className="row-link" href={href} target="_blank" rel="noopener noreferrer">
+      {label}
     </a>
   );
   if (!match || match.index === undefined) {
     return (
       <>
-        {title} {handleLink}
+        {title} {link}
       </>
     );
   }
   return (
     <>
       {title.slice(0, match.index)}
-      {handleLink}
+      {link}
       {title.slice(match.index + match[0].length)}
     </>
   );
@@ -160,7 +197,7 @@ export function AccountDialog({
   const [missionBusy, setMissionBusy] = useState<"github" | "x" | null>(null);
   const [missionError, setMissionError] = useState<string | null>(null);
   const [missionErrorAction, setMissionErrorAction] = useState<
-    "github_link" | "logto_reauth" | null
+    "github_link" | "logto_reauth" | "star_repo" | null
   >(null);
 
   const [apiKeys, setApiKeys] = useState<MaskedApiKeyView[]>([]);
@@ -466,6 +503,9 @@ export function AccountDialog({
         } else if (body.error?.code === "LOGTO_REAUTH_REQUIRED") {
           setMissionError(t("m1.logtoReauth"));
           setMissionErrorAction(hasLogto ? "logto_reauth" : hasGithub ? "github_link" : null);
+        } else if (body.error?.code === "NOT_STARRED") {
+          setMissionError(t("m2.notStarred"));
+          setMissionErrorAction("star_repo");
         } else {
           setMissionError(body.error?.message || t("error.generic"));
         }
@@ -597,12 +637,42 @@ export function AccountDialog({
   const starCompleted = Boolean(summary?.missions.githubStar.completed);
   const xCompleted = Boolean(summary?.missions.xFollow.completed);
   const recentLogs = summary?.recentLogs ?? [];
+  const githubRepo =
+    (publicConfig.githubStarRepo || "FireTable/cinepull").trim() || "FireTable/cinepull";
+  const githubRepoUrl = `https://github.com/${githubRepo.split("/").map(encodeURIComponent).join("/")}`;
   const xHandle =
     (publicConfig.xHandle || "FireTablePlus").trim().replace(/^@+/, "") || "FireTablePlus";
   const xProfileUrl = `https://x.com/${encodeURIComponent(xHandle)}`;
 
+  const handleMissionErrorAction = () => {
+    if (missionErrorAction === "logto_reauth") {
+      handleLogtoReauth();
+    } else if (missionErrorAction === "star_repo") {
+      if (typeof window !== "undefined") {
+        try {
+          window.open(githubRepoUrl, "_blank", "noopener,noreferrer");
+        } catch {
+          // Ignore popup restrictions in headless or restricted contexts
+        }
+      }
+    } else if (missionErrorAction === "github_link") {
+      void handleConnectGithub();
+    }
+  };
+
+  const missionErrorCtaLabel =
+    missionErrorAction === "logto_reauth"
+      ? t("auth.firetableId")
+      : missionErrorAction === "star_repo"
+        ? t("m2.openRepoBtn")
+        : t("m1.connectBtn");
+
   const mcpUrl = `${origin}/api/mcp`;
   const curlCmd = `curl -X POST ${origin}/api/transcript -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '{"url":"..."}'`;
+  const agentSetupPrompt = createdKeySecret
+    ? buildAgentSetupPrompt(mcpUrl, origin, createdKeySecret)
+    : "";
+  const agentTemplatePrompt = buildAgentSetupPrompt(mcpUrl, origin, "<YOUR_API_KEY>");
   const hasGithub = Boolean(publicConfig.providers?.github);
   const hasGoogle = Boolean(publicConfig.providers?.google);
   const hasAnyOauth = hasGithub || hasGoogle;
@@ -892,24 +962,14 @@ export function AccountDialog({
           <div id="panelMissions" className="tab-panel" hidden={activePanel !== "missions"}>
             {missionError ? (
               missionErrorAction ? (
-                <div className="inline-alert inline-alert--actionable" role="alert">
+                <button
+                  type="button"
+                  className="inline-alert inline-alert--actionable inline-alert--interactive"
+                  onClick={handleMissionErrorAction}
+                >
                   <span>{missionError}</span>
-                  <button
-                    type="button"
-                    className="inline-alert-cta"
-                    onClick={() => {
-                      if (missionErrorAction === "logto_reauth") {
-                        handleLogtoReauth();
-                      } else {
-                        void handleConnectGithub();
-                      }
-                    }}
-                  >
-                    {missionErrorAction === "logto_reauth"
-                      ? t("auth.firetableId")
-                      : t("m1.connectBtn")}
-                  </button>
-                </div>
+                  <span className="inline-alert-cta">{missionErrorCtaLabel}</span>
+                </button>
               ) : (
                 <p className="inline-alert" role="alert">
                   {missionError}
@@ -968,7 +1028,14 @@ export function AccountDialog({
                   <SparkStarIcon />
                 </span>
                 <div className="mission-body">
-                  <div className="row-title">{t("m2.title")}</div>
+                  <div className="row-title">
+                    {renderMissionTitleWithLink(
+                      t("m2.title"),
+                      /FireTable\/cinepull/i,
+                      githubRepo,
+                      githubRepoUrl,
+                    )}
+                  </div>
                   <div className="reward-metrics tabular">
                     <span className="reward-item">
                       <QualityFrameIcon />
@@ -1003,7 +1070,12 @@ export function AccountDialog({
                 </span>
                 <div className="mission-body">
                   <div className="row-title">
-                    {renderXMissionTitle(t("m3.title"), xHandle, xProfileUrl)}
+                    {renderMissionTitleWithLink(
+                      t("m3.title"),
+                      /@FireTable(?:Plus)?/i,
+                      `@${xHandle}`,
+                      xProfileUrl,
+                    )}
                   </div>
                   <div className="reward-metrics tabular">
                     <span className="reward-item">
@@ -1069,6 +1141,15 @@ export function AccountDialog({
                     </span>
                   </button>
                 </div>
+                {renderPromptBlock({
+                  id: "agentSetupPrompt",
+                  copyId: "agent-setup-prompt",
+                  label: t("keys.agentPromptLabel"),
+                  value: agentSetupPrompt,
+                  copiedId,
+                  t,
+                  onCopy: (id, value) => void handleCopy(id, value),
+                })}
               </div>
             ) : null}
 
@@ -1135,6 +1216,17 @@ export function AccountDialog({
                 <span className="sr-only">{copiedId === "curl-cmd" ? t("copied") : t("copy")}</span>
               </button>
             </div>
+            {!createdKeySecret
+              ? renderPromptBlock({
+                  id: "agentPromptTemplate",
+                  copyId: "agent-prompt-template",
+                  label: t("keys.agentPromptTemplateNotice"),
+                  value: agentTemplatePrompt,
+                  copiedId,
+                  t,
+                  onCopy: (id, value) => void handleCopy(id, value),
+                })
+              : null}
           </div>
 
           <div id="panelLogs" className="tab-panel" hidden={activePanel !== "logs"}>
