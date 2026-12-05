@@ -152,6 +152,33 @@ function renderPromptBlock(opts: {
   );
 }
 
+function renderMissionBtnBody(opts: {
+  done: boolean;
+  busy: boolean;
+  idleLabel: string;
+  doneLabel: string;
+  verifyingLabel: string;
+}) {
+  if (opts.done) return opts.doneLabel;
+  if (!opts.busy) return opts.idleLabel;
+  return (
+    <>
+      <svg
+        className="row-btn-spin"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        aria-hidden="true"
+      >
+        <path d="M21 12a9 9 0 1 1-6.22-8.56" />
+      </svg>
+      <span>{opts.verifyingLabel}</span>
+    </>
+  );
+}
+
 function toGithubRepoUrl(repo: string): string {
   return `https://github.com/${repo.split("/").map(encodeURIComponent).join("/")}`;
 }
@@ -1066,10 +1093,18 @@ export function AccountDialog({
                   type="button"
                   data-mission={item.id}
                   data-done={item.completed ? "true" : "false"}
-                  disabled={item.completed || missionBusy === item.id}
+                  data-busy={missionBusy === item.id ? "true" : undefined}
+                  aria-busy={missionBusy === item.id || undefined}
+                  disabled={item.completed || missionBusy !== null}
                   onClick={() => void handleStarMission(item)}
                 >
-                  {item.completed ? t("m2.done") : t("m2.btn")}
+                  {renderMissionBtnBody({
+                    done: item.completed,
+                    busy: missionBusy === item.id,
+                    idleLabel: t("m2.btn"),
+                    doneLabel: t("m2.done"),
+                    verifyingLabel: t("m2.verifying"),
+                  })}
                 </button>
               </div>
             ))}
@@ -1116,10 +1151,18 @@ export function AccountDialog({
                   className="row-btn"
                   type="button"
                   data-done="false"
-                  disabled={missionBusy === "hd_upgrade"}
+                  data-busy={missionBusy === "hd_upgrade" ? "true" : undefined}
+                  aria-busy={missionBusy === "hd_upgrade" || undefined}
+                  disabled={missionBusy !== null}
                   onClick={() => void handleHdUpgradeMission()}
                 >
-                  {t("m4.unlockBtn")}
+                  {renderMissionBtnBody({
+                    done: false,
+                    busy: missionBusy === "hd_upgrade",
+                    idleLabel: t("m4.unlockBtn"),
+                    doneLabel: t("m4.done"),
+                    verifyingLabel: t("m2.verifying"),
+                  })}
                 </button>
               ) : (
                 <span className="row-status-muted tabular">
