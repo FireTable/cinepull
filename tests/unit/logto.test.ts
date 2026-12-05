@@ -113,6 +113,7 @@ describe("Logto Better Auth options", () => {
             discoveryUrl: string;
             scopes: string[];
             pkce: boolean;
+            postLogoutRedirectURI?: string;
           }>;
         };
       }
@@ -122,7 +123,72 @@ describe("Logto Better Auth options", () => {
       discoveryUrl: "https://auth.example.com/oidc/.well-known/openid-configuration",
       scopes: ["openid", "profile", "email", "identities", "offline_access"],
       pkce: true,
+      postLogoutRedirectURI: "/",
     });
+  });
+
+  it("builds end-session URL with post_logout_redirect_uri and client_id", async () => {
+    const logto = parseLogtoConfig(LOGTO_ENV);
+    expect(logto).toBeDefined();
+    const opts = buildLogtoAuthOptions(logto!);
+    const fetchSpy = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          issuer: "https://auth.example.com/oidc",
+          authorization_endpoint: "https://auth.example.com/oidc/auth",
+          token_endpoint: "https://auth.example.com/oidc/token",
+          userinfo_endpoint: "https://auth.example.com/oidc/me",
+          end_session_endpoint: "https://auth.example.com/oidc/session/end",
+          jwks_uri: "https://auth.example.com/oidc/jwks",
+          id_token_signing_alg_values_supported: ["ES384"],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchSpy);
+    try {
+      const initResult = await (
+        opts.plugin as unknown as {
+          init: (ctx: {
+            baseURL: string;
+            socialProviders: unknown[];
+            logger: { error: () => void; warn: () => void };
+          }) => Promise<{
+            context: {
+              socialProviders: Array<{
+                id: string;
+                createEndSessionURL: (data: {
+                  idToken?: string | null;
+                  postLogoutRedirectURI?: string;
+                }) => Promise<URL | null>;
+              }>;
+            };
+          }>;
+        }
+      ).init({
+        baseURL: "https://dl.firetable.tech",
+        socialProviders: [],
+        logger: { error: vi.fn(), warn: vi.fn() },
+      });
+
+      const provider = initResult.context.socialProviders.find((p) => p.id === "logto");
+      expect(provider).toBeDefined();
+
+      const defaultLogout = await provider!.createEndSessionURL({ idToken: "id_tok_1" });
+      expect(defaultLogout?.toString()).toBe(
+        "https://auth.example.com/oidc/session/end?id_token_hint=id_tok_1&post_logout_redirect_uri=https%3A%2F%2Fdl.firetable.tech%2F&client_id=app_id_fixture",
+      );
+
+      const customOriginLogout = await provider!.createEndSessionURL({
+        idToken: "id_tok_2",
+        postLogoutRedirectURI: "http://localhost:3100",
+      });
+      expect(customOriginLogout?.toString()).toBe(
+        "https://auth.example.com/oidc/session/end?id_token_hint=id_tok_2&post_logout_redirect_uri=http%3A%2F%2Flocalhost%3A3100%2F&client_id=app_id_fixture",
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("maps Logto claims to a user with a non-empty name", () => {

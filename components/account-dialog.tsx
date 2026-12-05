@@ -480,12 +480,19 @@ export function AccountDialog({
     setApiKeys([]);
     setKeysLoaded(false);
     setKeysLoading(false);
+    let redirecting = false;
     try {
-      await authClient.signOut();
+      const res = await authClient.signOut(
+        typeof window !== "undefined" ? { callbackURL: window.location.origin } : undefined,
+      );
+      const data = res?.data as { url?: unknown; redirect?: unknown } | null | undefined;
+      redirecting = Boolean(data?.redirect && typeof data?.url === "string" && data.url);
     } finally {
-      await onRefreshSummary();
-      if (hasLogto && dialogRef.current) {
-        void closeTopLayer(dialogRef.current);
+      if (!redirecting) {
+        await onRefreshSummary();
+        if (hasLogto && dialogRef.current) {
+          void closeTopLayer(dialogRef.current);
+        }
       }
     }
   };

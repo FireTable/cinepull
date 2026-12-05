@@ -52,6 +52,7 @@ export function buildLogtoAuthOptions(logto: LogtoConfig) {
           clientSecret: logto.appSecret,
           scopes: [...LOGTO_SCOPES],
           pkce: true,
+          postLogoutRedirectURI: "/",
           mapProfileToUser: mapLogtoProfileToUser,
         },
       ],
