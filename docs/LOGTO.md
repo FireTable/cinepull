@@ -54,7 +54,7 @@ When enabled, `window.__CONFIG__.providers.logto` is `true`. When disabled, the 
 - **GitHub Star mission & Account Center linking**: reads the user's own GitHub access token first from a locally linked `github` account (self-hoster mode), or otherwise ephemerally from Logto's Account API (`GET /api/my-account/identities/github/access-token`) using the user's `identities`-scoped OIDC access token (decrypted on Logto from its AES-256-GCM Secret Vault and never persisted in Cinepull's database).
   - **`GITHUB_NOT_LINKED` (400 / 404 from Logto)**: users who signed in with Google or Email without a linked GitHub identity receive an inline `Connect GitHub →` prompt that navigates to `GET /api/sso/logto/github-link?returnTo=%2F%3Fopen%3Dmissions`. That route requires an authenticated Cinepull session, discovers the `github` connector ID from `${LOGTO_ENDPOINT}/api/.well-known/sign-in-exp` (5-minute cache, fallback `LOGTO_GITHUB_CONNECTOR_ID`), and `302`s to Logto Account Center's single-task social bind endpoint (`${LOGTO_ENDPOINT}/account/social/<connectorId>?redirect=<origin>/?open=missions`). Account Center attaches GitHub directly to the active Logto user (avoiding split accounts or OIDC session bypass) and returns to `/?open=missions`, where Cinepull cleans the query param and reopens the Missions tab.
   - **`LOGTO_REAUTH_REQUIRED` (401/403)**: legacy sessions created before `alwaysIssueRefreshToken` (or whose refresh token expired/revoked) receive a FireTable ID re-auth prompt calling `startLogtoSignIn("email", "/?open=missions", "redirect")` to issue a fresh access token and refresh token.
-- **Sign-out** ends the local Better Auth session only. The Logto SSO session stays active, so the next FireTable ID sign-in may complete without a password prompt.
+- **Sign-out**: Configured with `postLogoutRedirectURI: "/"` on the Better Auth `genericOAuth` provider and `callbackURL: window.location.origin` in the client `authClient.signOut(...)` call. Signing out destroys the local Better Auth session, redirects to Logto `/oidc/session/end` to clear the SSO session, and returns cleanly to the app origin. (Register pure origin URLs in Logto's `postLogoutRedirectUris`, without business sub-paths.)
 - **Discovery** runs when the auth instance starts. If Logto is unreachable at that moment, Better Auth tries discovery again on the next `logto` sign-in request.
 
 ## Local Testing
@@ -68,4 +68,4 @@ LOGTO_ENDPOINT=https://auth.example.com LOGTO_APP_ID=... LOGTO_APP_SECRET=... \
 pnpm dev
 ```
 
-Open `http://localhost:3000`, open the account dialog, and choose "Continue with FireTable". After the popup closes, the account summary updates in place.
+Open `http://localhost:3000`, click **"Sign in"** to complete the full-page redirect flow at Logto, and confirm the browser returns to `http://localhost:3000/` with the updated signed-in account summary (the optional `?display=popup` mode updates the opener via `BroadcastChannel` instead).

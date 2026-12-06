@@ -36,15 +36,15 @@
 
 ## 核心特性
 
-| 模块                        | 能力说明                                                                                                                                                                                                                                           |
-| :-------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **v3d Silk Editorial 界面** | 26 层参数化丝绸飘带 `<canvas>`（支持 `prefers-reduced-motion` 静态降级）、无闪烁 `light-dark()` + `color-scheme`、`en` / `zh-CN` 双语切换、全局粘贴洗链以及 `oklab` 渐变进度按钮。                                                                 |
-| **口令与分享文本洗链**      | 在页面任意位置粘贴抖音、Bilibili、小红书、TikTok、YouTube、X、Instagram 或 `.m3u8` 杂乱分享文案，本地即时提纯为规范 URL。                                                                                                                          |
-| **三路径媒体引擎**          | 服务端严格通过 `execFile`（`shell: false` 与 `--` 参数隔离）调度 `yt-dlp`（集成 Deno 与可选 `bgutil-ytdlp-pot-provider`）、`ffmpeg`（HLS/DASH 混流）与 `aria2c`/HTTP Range，支持按平台配置 `EXTRACTOR_PROXY_URL`。                                 |
-| **零积分字幕稿提取**        | 通过 `/api/transcript` 或 MCP `cinepull_transcript` 在数秒内将 WebVTT/SRT 字幕转换为整洁 Markdown 或 `.srt`，**消耗 0 积分**。                                                                                                                     |
-| **隔离存储与生命周期**      | `/data/tmp/<job_id>/` 任务目录隔离、同视频同画质去重缓存、HMAC 签名下载链接（最多 3 次下载，支持 HTTP Range）、`active_streams > 0` 删除锁、5 分钟 TTL 清理（默认 30 分钟）、5 GiB LRU 淘汰与可选 R2 直链（`DELIVERY_MODE=r2`）。                  |
-| **双模式与积分体系**        | 默认 `PUBLIC_MODE=false`（零配置自托管、无登录限制）；开启 `PUBLIC_MODE=true` 后启用 Better Auth（GitHub/Google OAuth + 邮箱验证）、Turnstile、`credit_ledger` 原子预扣/失败退款、GitHub Star 与 Follow X 任务、`cp_live_...` API Key 及四维限流。 |
-| **AI Agent 与 MCP 服务**    | 原生提供 Streamable HTTP MCP 端点 `/api/mcp`（`cinepull_probe`、`cinepull_download`、`cinepull_transcript`、`cinepull_job_status`），以及 `/llms.txt`、`/openapi.json`、`/.well-known/mcp.json`、`glama.json` 与 `skills/cinepull/SKILL.md`。      |
+| 模块                        | 能力说明                                                                                                                                                                                                                                                                           |
+| :-------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **v3d Silk Editorial 界面** | 26 层参数化丝绸飘带 `<canvas>`（支持 `prefers-reduced-motion` 静态降级）、无闪烁 `light-dark()` + `color-scheme`、`en` / `zh-CN` 双语切换、全局粘贴洗链以及 `oklab` 渐变进度按钮。                                                                                                 |
+| **口令与分享文本洗链**      | 在页面任意位置粘贴抖音、Bilibili、小红书、TikTok、YouTube、X、Instagram 或 `.m3u8` 杂乱分享文案，本地即时提纯为规范 URL。                                                                                                                                                          |
+| **三路径媒体引擎**          | 服务端严格通过 `execFile`（`shell: false` 与 `--` 参数隔离）调度 `yt-dlp`（集成 Deno 与可选 `bgutil-ytdlp-pot-provider`）、`ffmpeg`（HLS/DASH 混流）与 `aria2c`/HTTP Range，支持按平台配置 `EXTRACTOR_PROXY_URL`。                                                                 |
+| **零积分字幕稿提取**        | 通过 `/api/transcript` 或 MCP `cinepull_transcript` 在数秒内将 WebVTT/SRT 字幕转换为整洁 Markdown 或 `.srt`，**消耗 0 积分**。                                                                                                                                                     |
+| **隔离存储与生命周期**      | `/data/tmp/<job_id>/` 任务目录隔离、同视频同画质去重缓存、HMAC 签名下载链接（最多 3 次下载，支持 HTTP Range）、`active_streams > 0` 删除锁、5 分钟 TTL 清理（默认 30 分钟）、5 GiB LRU 淘汰与可选 R2 直链（`DELIVERY_MODE=r2`）。                                                  |
+| **双模式与积分体系**        | 默认 `PUBLIC_MODE=false`（零配置自托管、无登录限制）；开启 `PUBLIC_MODE=true` 后启用 Better Auth（GitHub/Google OAuth + 邮箱验证，或接入 Logto FireTable ID）、Turnstile、`credit_ledger` 原子预扣/失败退款、3 仓库 GitHub Star 与 4K 解锁任务、`cp_live_...` API Key 及四维限流。 |
+| **AI Agent 与 MCP 服务**    | 原生提供 Streamable HTTP MCP 端点 `/api/mcp`（`cinepull_probe`、`cinepull_download`、`cinepull_transcript`、`cinepull_job_status`），以及 `/llms.txt`、`/openapi.json`、`/.well-known/mcp.json`、`glama.json` 与 `skills/cinepull/SKILL.md`。                                      |
 
 ---
 
